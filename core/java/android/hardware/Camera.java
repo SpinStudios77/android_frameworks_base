@@ -608,6 +608,12 @@ public class Camera {
         }
     }
 
+    /** @hide */
+    public int cameraInitForLegacyShim(int cameraId, Context context,
+            CameraCompatibilityInfo compatInfo) {
+        return cameraInit(cameraId, context, compatInfo);
+    }
+
     private boolean shouldForceSlowJpegMode() {
         Context applicationContext = ActivityThread.currentApplication().getApplicationContext();
         String[] slowJpegPackageNames = applicationContext.getResources().getStringArray(
