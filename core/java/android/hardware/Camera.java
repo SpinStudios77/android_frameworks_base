@@ -22,7 +22,9 @@ import static android.companion.virtual.VirtualDeviceParams.POLICY_TYPE_CAMERA;
 import static android.content.Context.DEVICE_ID_DEFAULT;
 import static android.system.OsConstants.EACCES;
 import static android.system.OsConstants.EINVAL;
+import static android.system.OsConstants.EBUSY;
 import static android.system.OsConstants.ENODEV;
+import static android.system.OsConstants.EUSERS;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
@@ -637,7 +639,7 @@ public class Camera {
         if (checkInitErrors(err)) {
             if (err == -EINVAL) {
                 throw new RuntimeException("Parsing arguments failed");
-            } else if (err == -EACCES) {
+            } else if (err == -EACCES || err == -EBUSY || err == -EUSERS) {
                 throw new RuntimeException("Fail to connect to camera service");
             } else if (err == -ENODEV) {
                 throw new RuntimeException("Camera initialization failed");
