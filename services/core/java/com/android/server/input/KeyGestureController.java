@@ -914,9 +914,12 @@ final class KeyGestureController {
                 }
                 break;
             case KeyEvent.KEYCODE_ASSIST:
-            case KeyEvent.KEYCODE_MENU:
                 // Let policy handle it in PhoneWindowManager.interceptKeyBeforeQueueing
                 return false;
+            case KeyEvent.KEYCODE_MENU:
+                // Lineage: hardware menu key press/long-press actions are handled in
+                // PhoneWindowManager.interceptKeyBeforeDispatching.
+                break;
             case KeyEvent.KEYCODE_VOICE_ASSIST:
                 Slog.wtf(TAG, "KEYCODE_VOICE_ASSIST should be handled in"
                         + " interceptKeyBeforeQueueing");
