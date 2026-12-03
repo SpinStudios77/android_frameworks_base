@@ -3343,12 +3343,16 @@ public final class PowerManagerService extends SystemService
                                         if (buttonBrightness != BRIGHTNESS_OFF_FLOAT &&
                                                 mButtonTimeout != 0) {
                                             powerGroup.setButtonOnLocked(true);
-                                            if (now + mButtonTimeout < nextTimeout) {
+                                            // Compare with this group's deadline: nextTimeout
+                                            // is still -1 here for the first power group, so
+                                            // the button-light timeout was never scheduled and
+                                            // the keys stayed lit until the next user activity.
+                                            if (now + mButtonTimeout < groupNextTimeout) {
                                                 groupNextTimeout = now + mButtonTimeout;
                                             }
                                         }
                                     } else if (mButtonLightOnKeypressOnly &&
-                                            lastButtonActivityTimeout < nextTimeout &&
+                                            lastButtonActivityTimeout < groupNextTimeout &&
                                             powerGroup.getButtonOnLocked()) {
                                         groupNextTimeout = lastButtonActivityTimeout;
                                     }
