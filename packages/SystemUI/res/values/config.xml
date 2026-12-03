@@ -1186,4 +1186,8 @@
 
     <!-- Indicates whether the tapping to open qs panel is supported -->
     <bool name="config_statusBarTapToExpandShade">false</bool>
+
+    <!-- Whether SystemUI sliders (brightness, volume) play drag and bookend haptics.
+         Devices with a weak or slow vibration motor can turn this off. -->
+    <bool name="config_sliderHapticsEnabled">true</bool>
 </resources>

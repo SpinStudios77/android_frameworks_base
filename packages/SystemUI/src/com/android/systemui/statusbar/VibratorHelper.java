@@ -18,6 +18,7 @@ package com.android.systemui.statusbar;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.content.res.Resources;
 import android.media.AudioAttributes;
 import android.os.Process;
 import android.os.VibrationAttributes;
@@ -28,6 +29,8 @@ import android.view.View;
 import androidx.annotation.VisibleForTesting;
 
 import com.android.systemui.dagger.SysUISingleton;
+import com.android.systemui.dagger.qualifiers.Main;
+import com.android.systemui.res.R;
 
 import org.jetbrains.annotations.NotNull;
 
@@ -58,13 +61,15 @@ public class VibratorHelper {
             VibrationAttributes.createForUsage(VibrationAttributes.USAGE_COMMUNICATION_REQUEST);
 
     private final Executor mExecutor;
+    private final boolean mSliderHapticsEnabled;
 
     /**
      * Creates a vibrator helper on a new single threaded {@link Executor}.
      */
     @Inject
-    public VibratorHelper(@Nullable Vibrator vibrator) {
-        this(vibrator, Executors.newSingleThreadExecutor());
+    public VibratorHelper(@Nullable Vibrator vibrator, @Main Resources resources) {
+        this(vibrator, Executors.newSingleThreadExecutor(),
+                resources.getBoolean(R.bool.config_sliderHapticsEnabled));
     }
 
     /**
@@ -72,8 +77,23 @@ public class VibratorHelper {
      */
     @VisibleForTesting
     public VibratorHelper(@Nullable Vibrator vibrator, Executor executor) {
+        this(vibrator, executor, true /* sliderHapticsEnabled */);
+    }
+
+    private VibratorHelper(@Nullable Vibrator vibrator, Executor executor,
+            boolean sliderHapticsEnabled) {
         mExecutor = executor;
         mVibrator = vibrator;
+        mSliderHapticsEnabled = sliderHapticsEnabled;
+    }
+
+    /**
+     * Whether SystemUI sliders (brightness, volume) play drag and bookend haptics.
+     * Devices with a weak vibration motor can turn this off with
+     * {@code config_sliderHapticsEnabled}.
+     */
+    public boolean areSliderHapticsEnabled() {
+        return mSliderHapticsEnabled;
     }
 
     /**

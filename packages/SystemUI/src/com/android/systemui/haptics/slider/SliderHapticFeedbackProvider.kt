@@ -72,6 +72,7 @@ class SliderHapticFeedbackProvider(
      * @param[absoluteVelocity] Velocity of the handle when it reached the bookend.
      */
     private fun vibrateOnEdgeCollision(absoluteVelocity: Float) {
+        if (!vibratorHelper.areSliderHapticsEnabled()) return
         val powerScale = scaleOnEdgeCollision(absoluteVelocity)
         if (Flags.msdlFeedback()) {
             val properties =
@@ -117,6 +118,7 @@ class SliderHapticFeedbackProvider(
         absoluteVelocity: Float,
         @FloatRange(from = 0.0, to = 1.0) normalizedSliderProgress: Float,
     ) {
+        if (!vibratorHelper.areSliderHapticsEnabled()) return
         // Check if its time to vibrate
         val currentTime = clock.elapsedRealtime()
         val elapsedSinceLastDrag = currentTime - dragTextureLastTime
