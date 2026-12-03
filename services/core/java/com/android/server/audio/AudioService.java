@@ -1528,6 +1528,14 @@ public class AudioService extends IAudioService.Stub
         int maxCallVolume = SystemProperties.getInt("ro.config.vc_call_vol_steps", -1);
         if (maxCallVolume != -1) {
             MAX_STREAM_VOLUME[AudioSystem.STREAM_VOICE_CALL] = maxCallVolume;
+            // VolumeStreamState widens the voice call range to the Bluetooth SCO maximum
+            // when that is larger, which would override the configured call steps. Apply
+            // them to SCO as well unless ro.config.bt_sco_vol_steps sets SCO explicitly.
+            int maxScoVolume = SystemProperties.getInt("ro.config.bt_sco_vol_steps",
+                    maxCallVolume);
+            MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO] = maxScoVolume;
+            AudioSystem.DEFAULT_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO] =
+                    (maxScoVolume * 3) / 4;
         }
 
         int defaultCallVolume = SystemProperties.getInt("ro.config.vc_call_vol_default", -1);
