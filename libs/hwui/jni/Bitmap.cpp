@@ -769,6 +769,22 @@ static binder_status_t writeBlobFromFd(AParcel* parcel, int32_t size, int fd) {
     return STATUS_OK;
 }
 
+// Legacy kernels (e.g. 3.4 with a memfd_create() backport) can create memfds
+// but do not support file sealing. Probe once and fall back to ashmem there,
+// otherwise every large Bitmap sent over binder fails to parcel.
+static bool memfdSealingSupported() {
+    static const bool supported = [] {
+        base::unique_fd fd(syscall(__NR_memfd_create, "hwui_seal_probe",
+                                   MFD_CLOEXEC | MFD_ALLOW_SEALING));
+        if (fd.get() < 0) {
+            return false;
+        }
+        return fcntl(fd.get(), F_ADD_SEALS,
+                     F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_FUTURE_WRITE) == 0;
+    }();
+    return supported;
+}
+
 static binder_status_t writeBlob(AParcel* parcel, uint64_t bitmapId, const SkBitmap& bitmap,
                                  bool immutable) {
     const size_t size = bitmap.computeByteSize();
@@ -784,7 +800,7 @@ static binder_status_t writeBlob(AParcel* parcel, uint64_t bitmapId, const SkBit
                                             bitmap.width(), bitmap.height(), size);
         base::unique_fd fd;
 
-        if (com::android::graphics::hwui::flags::bitmap_use_memfd()) {
+        if (com::android::graphics::hwui::flags::bitmap_use_memfd() && memfdSealingSupported()) {
             fd.reset(syscall(__NR_memfd_create, ashmemId.c_str(), MFD_CLOEXEC | MFD_ALLOW_SEALING));
             if (fd.get() < 0) {
                 return STATUS_NO_MEMORY;
