@@ -23,11 +23,15 @@ import static com.android.wm.shell.Flags.enableTaskbarOnPhones;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
+import android.database.ContentObserver;
 import android.hardware.devicestate.DeviceStateManager;
 import android.hardware.display.DisplayManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.RemoteException;
 import android.os.Trace;
+import android.os.UserHandle;
 import android.util.Log;
 import android.util.SparseArray;
 import android.util.SparseBooleanArray;
@@ -77,6 +81,8 @@ import java.util.concurrent.Executor;
 
 import javax.inject.Inject;
 
+import lineageos.providers.LineageSettings;
+
 @SysUISingleton
 public class NavigationBarControllerImpl implements
         ConfigurationController.ConfigurationListener,
@@ -111,6 +117,10 @@ public class NavigationBarControllerImpl implements
 
     /** Local cache for {@link IWindowManager#hasNavigationBar(int)}. */
     private SparseBooleanArray mHasNavBarOrTaskbar = new SparseBooleanArray();
+
+    // Lineage: FORCE_SHOW_NAVBAR (Settings > Buttons > Navigation bar) handling.
+    private final Handler mLineageHandler = new Handler(Looper.getMainLooper());
+    private int mLineageNavbarRetries;
 
     // Tracks config changes that will actually recreate the nav bar
     private final InterestingConfigChanges mConfigChanges = new InterestingConfigChanges(
@@ -163,7 +173,55 @@ public class NavigationBarControllerImpl implements
         mIsLargeScreen = isLargeScreen(mContext);
         mIsPhone = determineIfPhone(mContext, deviceStateManager);
         dumpManager.registerDumpable(this);
+        registerLineageForceNavbarObserver();
     }
+
+    /**
+     * Watches LineageSettings.System.FORCE_SHOW_NAVBAR so the on-screen navigation bar appears
+     * or disappears right away on devices with hardware keys. Takes no parameters and returns
+     * nothing.
+     */
+    private void registerLineageForceNavbarObserver() {
+        mContext.getContentResolver().registerContentObserver(
+                LineageSettings.System.getUriFor(LineageSettings.System.FORCE_SHOW_NAVBAR),
+                false /* notifyForDescendants */, new ContentObserver(mLineageHandler) {
+                    @Override
+                    public void onChange(boolean selfChange) {
+                        mLineageNavbarRetries = 0;
+                        mLineageHandler.removeCallbacks(mLineageNavbarRefresh);
+                        mLineageHandler.postDelayed(mLineageNavbarRefresh, 100);
+                    }
+                }, UserHandle.USER_ALL);
+    }
+
+    /**
+     * Creates or removes the default display's navigation bar so it matches the window manager.
+     * Retries for up to a second until WM reports the value implied by FORCE_SHOW_NAVBAR, since
+     * WM observes the same setting on its own thread.
+     */
+    private final Runnable mLineageNavbarRefresh = new Runnable() {
+        @Override
+        public void run() {
+            final int displayId = mDisplayTracker.getDefaultDisplayId();
+            final boolean forced = LineageSettings.System.getIntForUser(
+                    mContext.getContentResolver(), LineageSettings.System.FORCE_SHOW_NAVBAR, 0,
+                    UserHandle.USER_CURRENT) == 1;
+            final boolean expected = forced
+                    || mContext.getResources().getBoolean(R.bool.config_showNavigationBar);
+            mHasNavBarOrTaskbar.delete(displayId);
+            final boolean hasNavBar = updateHasNavBarForDisplay(displayId);
+            if (hasNavBar != expected && mLineageNavbarRetries++ < 10) {
+                mLineageHandler.postDelayed(this, 100);
+                return;
+            }
+            if (hasNavBar && mNavigationBars.get(displayId) == null) {
+                createNavigationBar(mDisplayManager.getDisplay(displayId), null /* savedState */,
+                        null /* result */);
+            } else if (!hasNavBar && mNavigationBars.get(displayId) != null) {
+                removeNavigationBar(displayId);
+            }
+        }
+    };
 
     private boolean determineIfPhone(Context context, DeviceStateManager deviceStateManager) {
         if (android.hardware.devicestate.feature.flags.Flags.deviceStatePropertyMigration()) {

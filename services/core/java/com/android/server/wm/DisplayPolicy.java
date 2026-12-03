@@ -89,6 +89,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import android.database.ContentObserver;
 import android.graphics.Insets;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -104,6 +105,7 @@ import android.os.SystemClock;
 import android.os.SystemProperties;
 import android.os.Trace;
 import android.os.UserHandle;
+import lineageos.providers.LineageSettings;
 import android.util.ArrayMap;
 import android.util.ArraySet;
 import android.util.Slog;
@@ -252,6 +254,9 @@ public class DisplayPolicy {
 
     private volatile boolean mHasStatusBar;
     private volatile boolean mHasNavigationBar;
+    // Lineage: Settings > Buttons > Navigation bar (FORCE_SHOW_NAVBAR) is on, so a device with
+    // hardware keys also gets the on-screen navigation bar (default display only).
+    private volatile boolean mLineageForceNavbar;
     // Can the navigation bar ever move to the side?
     private volatile boolean mNavigationBarCanMove;
     private volatile boolean mNavigationBarAlwaysShowOnSideGesture;
@@ -730,6 +735,41 @@ public class DisplayPolicy {
         if (mService.mPointerLocationEnabled) {
             setPointerLocationEnabled(true);
         }
+        if (mDisplayContent.isDefaultDisplay) {
+            registerLineageForceNavbarObserver();
+        }
+    }
+
+    /**
+     * Watches LineageSettings.System.FORCE_SHOW_NAVBAR and keeps {@link #mLineageForceNavbar}
+     * in sync, so {@link #hasNavigationBar()} reports the forced on-screen navigation bar.
+     * Takes no parameters and returns nothing.
+     */
+    private void registerLineageForceNavbarObserver() {
+        final ContentObserver observer = new ContentObserver(mHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                updateLineageForceNavbar();
+            }
+        };
+        mContext.getContentResolver().registerContentObserver(
+                LineageSettings.System.getUriFor(LineageSettings.System.FORCE_SHOW_NAVBAR),
+                false /* notifyForDescendants */, observer, UserHandle.USER_ALL);
+        updateLineageForceNavbar();
+    }
+
+    /**
+     * Re-reads FORCE_SHOW_NAVBAR for the current user into {@link #mLineageForceNavbar}.
+     * Takes no parameters and returns nothing; a failed read keeps the previous value.
+     */
+    private void updateLineageForceNavbar() {
+        try {
+            mLineageForceNavbar = LineageSettings.System.getIntForUser(
+                    mContext.getContentResolver(), LineageSettings.System.FORCE_SHOW_NAVBAR,
+                    0, UserHandle.USER_CURRENT) == 1;
+        } catch (RuntimeException e) {
+            Slog.w(TAG, "Unable to read FORCE_SHOW_NAVBAR", e);
+        }
     }
 
     private int getDisplayId() {
@@ -780,7 +820,7 @@ public class DisplayPolicy {
     }
 
     public boolean hasNavigationBar() {
-        return mHasNavigationBar;
+        return mHasNavigationBar || (mDisplayContent.isDefaultDisplay && mLineageForceNavbar);
     }
 
     void updateHasNavigationBarIfNeeded() {
@@ -800,7 +840,7 @@ public class DisplayPolicy {
     }
 
     boolean hasSideGestures() {
-        return mHasNavigationBar && (mLeftGestureInset > 0 || mRightGestureInset > 0);
+        return hasNavigationBar() && (mLeftGestureInset > 0 || mRightGestureInset > 0);
     }
 
     public boolean navigationBarCanMove() {
