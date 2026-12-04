@@ -137,6 +137,12 @@ public final class FileUtils {
 
     private static final long COPY_CHECKPOINT_BYTES = 524288;
 
+    /**
+     * Returned by the splice copies when the kernel cannot splice the given descriptors at all.
+     * Nothing has been copied then, so the caller can fall back to a userspace copy.
+     */
+    private static final long SPLICE_UNSUPPORTED = -1;
+
     static {
         sEnableCopyOptimizations = shouldEnableCopyOptimizations();
     }
@@ -477,16 +483,25 @@ public final class FileUtils {
                         throw e;
                     }
                 } else if (S_ISFIFO(st_in.st_mode) || S_ISFIFO(st_out.st_mode)) {
-                    return copyInternalSplice(in, out, count, signal, executor, listener);
+                    final long copied = copyInternalSplice(in, out, count, signal, executor,
+                            listener, true /* reportUnsupported */);
+                    if (copied != SPLICE_UNSUPPORTED) {
+                        return copied;
+                    }
                 } else if (S_ISSOCK(st_in.st_mode) || S_ISSOCK(st_out.st_mode)) {
-                    return copyInternalSpliceSocket(in, out, count, signal, executor, listener);
+                    final long copied = copyInternalSpliceSocket(in, out, count, signal,
+                            executor, listener, true /* reportUnsupported */);
+                    if (copied != SPLICE_UNSUPPORTED) {
+                        return copied;
+                    }
                 }
             } catch (ErrnoException e) {
                 throw e.rethrowAsIOException();
             }
         }
 
-        // Worse case fallback to userspace
+        // Worse case fallback to userspace, also taken when the kernel cannot splice these
+        // descriptors (nothing has been copied then)
         return copyInternalUserspace(in, out, count, signal, executor, listener);
     }
 
@@ -500,12 +515,38 @@ public final class FileUtils {
     public static long copyInternalSplice(FileDescriptor in, FileDescriptor out, long count,
             CancellationSignal signal, Executor executor, ProgressListener listener)
             throws ErrnoException {
+        return copyInternalSplice(in, out, count, signal, executor, listener,
+                false /* reportUnsupported */);
+    }
+
+    /**
+     * Copy with splice(2) when one of input or output is a pipe.
+     *
+     * @param in the descriptor to read from.
+     * @param out the descriptor to write to.
+     * @param count the number of bytes to copy.
+     * @param signal to signal if the copy should be cancelled early.
+     * @param executor that listener events should be delivered via.
+     * @param listener to be periodically notified as the copy progresses.
+     * @param reportUnsupported whether to return {@link #SPLICE_UNSUPPORTED} instead of throwing
+     *            when the kernel cannot splice these descriptors.
+     * @return number of bytes copied, or {@link #SPLICE_UNSUPPORTED} when nothing was copied
+     *         because the kernel cannot splice these descriptors.
+     */
+    private static long copyInternalSplice(FileDescriptor in, FileDescriptor out, long count,
+            CancellationSignal signal, Executor executor, ProgressListener listener,
+            boolean reportUnsupported) throws ErrnoException {
         long progress = 0;
         long checkpoint = 0;
 
         long t;
-        while ((t = Os.splice(in, null, out, null, Math.min(count, COPY_CHECKPOINT_BYTES),
-                SPLICE_F_MOVE | SPLICE_F_MORE)) != 0) {
+        // Each call moves data straight from in to out, so nothing is consumed before the first
+        // call succeeds
+        while ((t = trySplice(in, out, Math.min(count, COPY_CHECKPOINT_BYTES),
+                reportUnsupported && progress == 0)) != 0) {
+            if (t == SPLICE_UNSUPPORTED) {
+                return SPLICE_UNSUPPORTED;
+            }
             progress += t;
             checkpoint += t;
             count -= t;
@@ -540,6 +581,27 @@ public final class FileUtils {
     public static long copyInternalSpliceSocket(FileDescriptor in, FileDescriptor out, long count,
             CancellationSignal signal, Executor executor, ProgressListener listener)
             throws ErrnoException {
+        return copyInternalSpliceSocket(in, out, count, signal, executor, listener,
+                false /* reportUnsupported */);
+    }
+
+    /**
+     * Copy with splice(2) through an intermediate pipe when one of input or output is a socket.
+     *
+     * @param in the descriptor to read from.
+     * @param out the descriptor to write to.
+     * @param count the number of bytes to copy.
+     * @param signal to signal if the copy should be cancelled early.
+     * @param executor that listener events should be delivered via.
+     * @param listener to be periodically notified as the copy progresses.
+     * @param reportUnsupported whether to return {@link #SPLICE_UNSUPPORTED} instead of throwing
+     *            when the kernel cannot splice from the input descriptor.
+     * @return number of bytes copied, or {@link #SPLICE_UNSUPPORTED} when nothing was copied
+     *         because the kernel cannot splice from the input descriptor.
+     */
+    private static long copyInternalSpliceSocket(FileDescriptor in, FileDescriptor out,
+            long count, CancellationSignal signal, Executor executor, ProgressListener listener,
+            boolean reportUnsupported) throws ErrnoException {
         long progress = 0;
         long checkpoint = 0;
         long countToRead = count;
@@ -550,8 +612,13 @@ public final class FileUtils {
         try {
             while (countToRead > 0 || countInPipe > 0) {
                 if (countToRead > 0) {
-                    t = Os.splice(in, null, pipes[1], null, Math.min(countToRead, COPY_CHECKPOINT_BYTES),
-                                SPLICE_F_MOVE | SPLICE_F_MORE);
+                    // Only the first read may report the input as unsupported: once data sits
+                    // in the pipe, falling back to a userspace copy would lose it
+                    t = trySplice(in, pipes[1], Math.min(countToRead, COPY_CHECKPOINT_BYTES),
+                            reportUnsupported && countToRead == count);
+                    if (t == SPLICE_UNSUPPORTED) {
+                        return SPLICE_UNSUPPORTED;
+                    }
                     if (t < 0) {
                         // splice error
                         Slog.e(TAG, "splice error, fdIn --> pipe, copy size:" + count +
@@ -614,6 +681,32 @@ public final class FileUtils {
             Os.close(pipes[1]);
         }
         return progress;
+    }
+
+    /**
+     * Move data with splice(2), optionally reporting a kernel that cannot splice the given
+     * descriptors instead of failing.
+     *
+     * @param in the descriptor to read from.
+     * @param out the descriptor to write to.
+     * @param len the most bytes to move.
+     * @param reportUnsupported whether to return {@link #SPLICE_UNSUPPORTED} instead of throwing
+     *            EINVAL or ENOSYS.
+     * @return number of bytes moved, 0 at the end of input, or {@link #SPLICE_UNSUPPORTED}.
+     */
+    private static long trySplice(FileDescriptor in, FileDescriptor out, long len,
+            boolean reportUnsupported) throws ErrnoException {
+        try {
+            return Os.splice(in, null, out, null, len, SPLICE_F_MOVE | SPLICE_F_MORE);
+        } catch (ErrnoException e) {
+            // The kernel rejects descriptors it cannot splice before moving any data. AF_UNIX
+            // stream sockets (adb's streamed installs, reliable pipes) have no splice_read
+            // before Linux 4.2, so splicing from one fails with EINVAL there
+            if (reportUnsupported && (e.errno == EINVAL || e.errno == ENOSYS)) {
+                return SPLICE_UNSUPPORTED;
+            }
+            throw e;
+        }
     }
 
     /**
