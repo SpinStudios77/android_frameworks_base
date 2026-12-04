@@ -413,7 +413,7 @@ static sp<ANativeWindow> getNativeWindow(JNIEnv* env, jobject surface) {
 
 static sp<ANativeWindow> getSurfaceTextureNativeWindow(JNIEnv* env, jobject thiz) {
     sp<IGraphicBufferProducer> producer(SurfaceTexture_getProducer(env, thiz));
-    sp<Surface> surfaceTextureClient(producer != NULL ? new Surface(producer) : NULL);
+    sp<Surface> surfaceTextureClient(producer != NULL ? sp<Surface>::make(producer) : nullptr);
     return surfaceTextureClient;
 }
 
@@ -980,8 +980,8 @@ static jint LegacyCameraDevice_nativeStartRecordingStream(JNIEnv* env, jobject t
     }
     s->setDequeueTimeout(RecordingStreamBridge::dequeueTimeoutNs());
 
-    sp<RecordingStreamBridge> bridge = new RecordingStreamBridge(s, static_cast<uint32_t>(width),
-            static_cast<uint32_t>(height));
+    sp<RecordingStreamBridge> bridge = sp<RecordingStreamBridge>::make(s,
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height));
     sp<CameraRecordingFrameSink> previous;
     sp<Camera> c = android_hardware_Camera_setRecordingFrameSink(env, camera, bridge, &previous);
     if (c == nullptr) {
