@@ -329,8 +329,32 @@ public class LegacyMetadataMapper {
             Collections.sort(previewSizes, Collections.reverseOrder(areaComparator));
         }
 
+        /*
+         * The work-around above drops every preview size larger than the largest one with the
+         * JPEG aspect ratio, so 4:3 sensors lost 16:9 sizes such as 1920x1080 (Galaxy Note 3)
+         * and camera2 video apps lost 1080p. Add back the HAL's video sizes up to the largest
+         * preview size: RequestThreadManager feeds a recorder surface of a HAL video size from
+         * the HAL's own video stream, and other outputs are scaled from the preview by GL.
+         */
+        List<Camera.Size> implDefinedSizes = new ArrayList<>(previewSizes);
+        {
+            List<Camera.Size> videoSizes = p.getSupportedVideoSizes();
+            Camera.Size maxPreview = SizeAreaComparator.findLargestByArea(
+                    p.getSupportedPreviewSizes());
+            if (videoSizes != null && maxPreview != null) {
+                long maxPreviewArea = maxPreview.width * (long) maxPreview.height;
+                for (Camera.Size v : videoSizes) {
+                    if (v.width * (long) v.height <= maxPreviewArea
+                            && !implDefinedSizes.contains(v)) {
+                        implDefinedSizes.add(v);
+                    }
+                }
+                Collections.sort(implDefinedSizes,
+                        Collections.reverseOrder(new SizeAreaComparator()));
+            }
+        }
         appendStreamConfig(availableStreamConfigs,
-                HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, previewSizes);
+                HAL_PIXEL_FORMAT_IMPLEMENTATION_DEFINED, implDefinedSizes);
         appendStreamConfig(availableStreamConfigs,
                 ImageFormat.YUV_420_888, previewSizes);
         for (int format : p.getSupportedPreviewFormats()) {
@@ -426,23 +450,30 @@ public class LegacyMetadataMapper {
             // LegacyRequestMapper passes a fixed [24,24] through to the HAL,
             // which the camera wrapper pins while recording.
             boolean htcFixed24 = LegacyRequestMapper.isHtcFixed24Supported(p);
-            Range<Integer>[] ranges =
-                    new Range[rangesSize + (htcVideo60 ? 1 : 0) + (htcFixed24 ? 1 : 0)];
-            int i = 0;
+            List<Range<Integer>> ranges = new ArrayList<>();
             for (int[] r : fpsRanges) {
-                ranges[i++] = Range.create(
+                addRangeIfMissing(ranges, Range.create(
                         (int) Math.floor(r[Camera.Parameters.PREVIEW_FPS_MIN_INDEX] / 1000.0),
-                        (int) Math.ceil(r[Camera.Parameters.PREVIEW_FPS_MAX_INDEX] / 1000.0));
+                        (int) Math.ceil(r[Camera.Parameters.PREVIEW_FPS_MAX_INDEX] / 1000.0)));
             }
             if (htcFixed24) {
-                ranges[i++] = Range.create(LegacyRequestMapper.HTC_FIXED_24FPS,
-                        LegacyRequestMapper.HTC_FIXED_24FPS);
+                addRangeIfMissing(ranges, Range.create(LegacyRequestMapper.HTC_FIXED_24FPS,
+                        LegacyRequestMapper.HTC_FIXED_24FPS));
             }
             if (htcVideo60) {
-                ranges[i++] = Range.create(LegacyRequestMapper.HTC_VIDEO_60FPS,
-                        LegacyRequestMapper.HTC_VIDEO_60FPS);
+                addRangeIfMissing(ranges, Range.create(LegacyRequestMapper.HTC_VIDEO_60FPS,
+                        LegacyRequestMapper.HTC_VIDEO_60FPS));
             }
-            m.set(CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, ranges);
+            // Camera2 video apps (CameraX, Aperture) only offer fixed [N, N] frame rates, but
+            // many HAL1 cameras list a single variable range (Galaxy Note 3: 7-120 fps back,
+            // 7-30 fps front), which left them no video frame rate at all. Advertise the
+            // standard rates that a HAL range covers; LegacyRequestMapper passes them through.
+            for (int fps : LegacyRequestMapper.STANDARD_FIXED_FPS) {
+                if (LegacyRequestMapper.isFixedFpsCovered(p, fps)) {
+                    addRangeIfMissing(ranges, Range.create(fps, fps));
+                }
+            }
+            m.set(CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES, ranges.toArray(new Range[0]));
         }
 
         /*
@@ -1055,6 +1086,17 @@ public class LegacyMetadataMapper {
         m.set(SYNC_MAX_LATENCY, SYNC_MAX_LATENCY_UNKNOWN);
     }
 
+    /**
+     * Adds an fps range to a list unless an equal range is already in it.
+     * @param ranges list of AE target fps ranges being built.
+     * @param range range to add.
+     */
+    private static void addRangeIfMissing(List<Range<Integer>> ranges, Range<Integer> range) {
+        if (!ranges.contains(range)) {
+            ranges.add(range);
+        }
+    }
+
     private static void appendStreamConfig(
             ArrayList<StreamConfiguration> configs, int format, List<Camera.Size> sizes) {
         for (Camera.Size size : sizes) {
@@ -1399,10 +1441,24 @@ public class LegacyMetadataMapper {
             // Pick FPS range with highest max value, tiebreak on higher min value.
             // The HTC 60 fps video mode is a recording mode an app selects
             // explicitly, never a template default.
+            // Fixed [N, N] ranges are video rates an app selects explicitly; while a variable
+            // range exists they are never the template default (they would win the tiebreak
+            // below and lock preview to N fps in low light).
+            boolean hasVariableRange = false;
+            for (Range<Integer> r : availableFpsRange) {
+                hasVariableRange |= r.getLower() < r.getUpper();
+            }
             Range<Integer> bestRange = availableFpsRange[0];
             for (Range<Integer> r : availableFpsRange) {
                 if (r.getLower() == LegacyRequestMapper.HTC_VIDEO_60FPS
                         && r.getUpper() == LegacyRequestMapper.HTC_VIDEO_60FPS) {
+                    continue;
+                }
+                if (hasVariableRange && r.getLower().equals(r.getUpper())) {
+                    continue;
+                }
+                if (hasVariableRange && bestRange.getLower().equals(bestRange.getUpper())) {
+                    bestRange = r;
                     continue;
                 }
                 if (bestRange.getUpper() < r.getUpper()) {

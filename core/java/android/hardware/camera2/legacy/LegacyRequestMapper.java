@@ -70,6 +70,33 @@ public class LegacyRequestMapper {
     static final int HTC_FIXED_24FPS = 24;
 
     /**
+     * Fixed frame rates advertised as [N, N] AE target ranges whenever one of the HAL's preview
+     * fps ranges covers N (see LegacyMetadataMapper); requests for them pass through as
+     * preview-fps-range N000,N000, which QCamera-based HALs accept inside a listed range.
+     */
+    static final int[] STANDARD_FIXED_FPS = {15, 24, 30};
+
+    /**
+     * Whether a fixed frame rate lies inside one of the HAL's preview fps ranges.
+     * @param params Camera1 parameters.
+     * @param fps frame rate in frames per second.
+     * @return true if a supported preview fps range covers {@code fps}.
+     */
+    static boolean isFixedFpsCovered(Camera.Parameters params, int fps) {
+        List<int[]> ranges = params.getSupportedPreviewFpsRange();
+        if (ranges == null) {
+            return false;
+        }
+        for (int[] r : ranges) {
+            if (r[Camera.Parameters.PREVIEW_FPS_MIN_INDEX] <= fps * 1000
+                    && r[Camera.Parameters.PREVIEW_FPS_MAX_INDEX] >= fps * 1000) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * HTC HAL1 cameras record HDR video in hardware under the private
      * "video-hdr" key: the Yushan II (ST ILP0100) companion ISP switches to its
      * HDR mode and the OV4688 to its HDR sensor mode. The "hdr" scene mode is
@@ -212,6 +239,11 @@ public class LegacyRequestMapper {
                         rangeToApply[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
             } else if (aeFpsRange.getLower() == HTC_FIXED_24FPS
                     && aeFpsRange.getUpper() == HTC_FIXED_24FPS && isHtcFixed24Supported(params)) {
+                params.setPreviewFpsRange(legacyFps[Camera.Parameters.PREVIEW_FPS_MIN_INDEX],
+                        legacyFps[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
+            } else if (aeFpsRange.getLower().equals(aeFpsRange.getUpper())
+                    && isFixedFpsCovered(params, aeFpsRange.getLower())) {
+                // A fixed rate inside a HAL range, as advertised by LegacyMetadataMapper
                 params.setPreviewFpsRange(legacyFps[Camera.Parameters.PREVIEW_FPS_MIN_INDEX],
                         legacyFps[Camera.Parameters.PREVIEW_FPS_MAX_INDEX]);
             } else {
