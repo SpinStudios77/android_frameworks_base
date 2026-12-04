@@ -380,6 +380,8 @@ public final class PowerManagerService extends SystemService
     private float mKeyboardBrightness;
 
     private boolean mButtonLightOnKeypressOnly;
+    // Lineage: the on-screen navigation bar replaces the hardware keys, so their light stays off.
+    private boolean mForceNavbar;
 
     @Nullable
     private WindowManagerInternal mWindowManagerInternal;
@@ -1618,6 +1620,9 @@ public final class PowerManagerService extends SystemService
         resolver.registerContentObserver(LineageSettings.System.getUriFor(
                 LineageSettings.System.BUTTON_BACKLIGHT_ONLY_WHEN_PRESSED),
                 false, mSettingsObserver, UserHandle.USER_ALL);
+        resolver.registerContentObserver(LineageSettings.System.getUriFor(
+                LineageSettings.System.FORCE_SHOW_NAVBAR),
+                false, mSettingsObserver, UserHandle.USER_ALL);
         resolver.registerContentObserver(LineageSettings.Secure.getUriFor(
                 LineageSettings.Secure.KEYBOARD_BRIGHTNESS),
                 false, mSettingsObserver, UserHandle.USER_ALL);
@@ -1764,6 +1769,8 @@ public final class PowerManagerService extends SystemService
         mButtonLightOnKeypressOnly = LineageSettings.System.getIntForUser(resolver,
                 LineageSettings.System.BUTTON_BACKLIGHT_ONLY_WHEN_PRESSED,
                 0, UserHandle.USER_CURRENT) == 1;
+        mForceNavbar = LineageSettings.System.getIntForUser(resolver,
+                LineageSettings.System.FORCE_SHOW_NAVBAR, 0, UserHandle.USER_CURRENT) == 1;
         mKeyboardBrightness = LineageSettings.Secure.getFloatForUser(resolver,
                 LineageSettings.Secure.KEYBOARD_BRIGHTNESS, mKeyboardBrightnessDefault,
                 UserHandle.USER_CURRENT);
@@ -3312,7 +3319,11 @@ public final class PowerManagerService extends SystemService
                     if (now < groupNextTimeout) {
                         groupUserActivitySummary = USER_ACTIVITY_SCREEN_BRIGHT;
                         if (wakefulness == WAKEFULNESS_AWAKE) {
-                            if (mButtonsLight != null) {
+                            if (mButtonsLight != null && mForceNavbar) {
+                                // Hardware keys are replaced by the on-screen navigation bar.
+                                mButtonsLight.setBrightness(BRIGHTNESS_OFF_FLOAT);
+                                powerGroup.setButtonOnLocked(false);
+                            } else if (mButtonsLight != null) {
                                 float buttonBrightness = BRIGHTNESS_OFF_FLOAT;
                                 if (isValidBrightness(
                                         mButtonBrightnessOverrideFromWindowManager)) {

@@ -823,6 +823,16 @@ public class DisplayPolicy {
         return mHasNavigationBar || (mDisplayContent.isDefaultDisplay && mLineageForceNavbar);
     }
 
+    /**
+     * Tells whether the user turned on the on-screen navigation bar in place of the hardware
+     * keys (LineageSettings.System.FORCE_SHOW_NAVBAR), on the default display.
+     * Takes no parameters.
+     * @return true if the hardware navigation keys should be treated as turned off.
+     */
+    public boolean isLineageNavbarForced() {
+        return mDisplayContent.isDefaultDisplay && mLineageForceNavbar;
+    }
+
     void updateHasNavigationBarIfNeeded() {
         if (!DesktopExperienceFlags.ENABLE_DISPLAY_CONTENT_MODE_MANAGEMENT.isTrue()) {
             Slog.e(TAG, "mHasNavigationBar shouldn't be updated when the flag is off.");

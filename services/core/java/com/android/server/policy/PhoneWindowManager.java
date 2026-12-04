@@ -5023,6 +5023,13 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         final boolean isInjected = (policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0;
         final boolean longPress = (event.getFlags() & KeyEvent.FLAG_LONG_PRESS) != 0;
 
+        // Lineage: with the on-screen navigation bar turned on, the hardware navigation keys are
+        // meant to be off. The key disabler HAL only reaches capacitive keys, so a physical home
+        // key (Samsung gpio-keys) kept working; drop it here, without waking the screen.
+        if (!isInjected && isDisabledHardwareNavKey(event)) {
+            return 0;
+        }
+
         // If screen is off then we treat the case where the keyguard is open but hidden
         // the same as if it were open and in front.
         // This will prevent any keys other than the power button from waking the screen
@@ -7227,6 +7234,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     @Override
     public boolean hasNavigationBar() {
         return mDefaultDisplayPolicy.hasNavigationBar();
+    }
+
+    /**
+     * Tells whether a key event comes from a built-in hardware navigation key (home, back, menu,
+     * recents, assist, search) while the user has replaced those keys with the on-screen
+     * navigation bar (LineageSettings.System.FORCE_SHOW_NAVBAR).
+     * @param event the key event being queued.
+     * @return true if the event should be dropped. Virtual (navigation bar), injected and
+     *         external-keyboard keys are never dropped.
+     */
+    private boolean isDisabledHardwareNavKey(KeyEvent event) {
+        switch (event.getKeyCode()) {
+            case KeyEvent.KEYCODE_HOME:
+            case KeyEvent.KEYCODE_BACK:
+            case KeyEvent.KEYCODE_MENU:
+            case KeyEvent.KEYCODE_APP_SWITCH:
+            case KeyEvent.KEYCODE_ASSIST:
+            case KeyEvent.KEYCODE_SEARCH:
+                break;
+            default:
+                return false;
+        }
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD
+                || mDefaultDisplayPolicy == null
+                || !mDefaultDisplayPolicy.isLineageNavbarForced()) {
+            return false;
+        }
+        final InputDevice device = event.getDevice();
+        return device != null && !device.isExternal() && !device.isVirtual();
     }
 
     @Override
