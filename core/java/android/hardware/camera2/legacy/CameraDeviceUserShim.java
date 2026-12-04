@@ -474,6 +474,20 @@ public class CameraDeviceUserShim implements ICameraDeviceUser {
         return mLegacyDevice.submitRequestList(request, streaming);
     }
 
+    /**
+     * Brief: Android 16 shared-session streaming for secondary clients. The shim refuses
+     *        shared mode when the camera is opened, so no secondary client can reach this.
+     * Params: streamIdxArray - stream ids to stream to; surfaceIdxArray - surface index per stream.
+     * Returns: never returns normally.
+     * @throws ServiceSpecificException always, with ERROR_INVALID_OPERATION.
+     */
+    @Override
+    public SubmitInfo startStreaming(int[] streamIdxArray, int[] surfaceIdxArray) {
+        String err = "Shared-mode streaming is not supported on legacy devices";
+        Log.e(TAG, err);
+        throw new ServiceSpecificException(ICameraService.ERROR_INVALID_OPERATION, err);
+    }
+
     @Override
     public long cancelRequest(int requestId) {
         if (DEBUG) {
