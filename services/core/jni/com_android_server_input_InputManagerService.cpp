@@ -28,6 +28,7 @@
 
 #include <android-base/logging.h>
 #include <android-base/parseint.h>
+#include <android-base/properties.h>
 #include <android-base/stringprintf.h>
 #include <android/os/IInputConstants.h>
 #include <android/sysprop/InputProperties.sysprop.h>
@@ -2155,9 +2156,19 @@ PointerIconStyle NativeInputManager::getDefaultPointerIconId() {
     return PointerIconStyle::TYPE_ARROW;
 }
 
+/**
+ * @brief Picks the icon shown for a hovering stylus when the app does not request one.
+ *
+ * AOSP shows nothing (TYPE_NULL). Devices whose pen has no visible tip feedback
+ * (e.g. the Note 3 S Pen) can set ro.input.stylus_hover_spot=true to show the
+ * small hover spot instead. The property is read once and cached.
+ *
+ * @return TYPE_SPOT_HOVER when ro.input.stylus_hover_spot is true, otherwise TYPE_NULL.
+ */
 PointerIconStyle NativeInputManager::getDefaultStylusIconId() {
-    // Use the empty icon as the default pointer icon for a hovering stylus.
-    return PointerIconStyle::TYPE_NULL;
+    static const bool sShowHoverSpot =
+            android::base::GetBoolProperty("ro.input.stylus_hover_spot", false);
+    return sShowHoverSpot ? PointerIconStyle::TYPE_SPOT_HOVER : PointerIconStyle::TYPE_NULL;
 }
 
 PointerIconStyle NativeInputManager::getCustomPointerIconId() {
