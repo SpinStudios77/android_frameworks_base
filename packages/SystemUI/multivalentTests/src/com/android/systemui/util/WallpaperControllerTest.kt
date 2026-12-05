@@ -16,6 +16,7 @@
 
 package com.android.systemui.util
 
+import com.android.systemui.util.settings.FakeSettings
 import android.app.WallpaperInfo
 import android.app.WallpaperManager
 import android.os.IBinder
@@ -65,7 +66,7 @@ class WallpaperControllerTest : SysuiTestCase() {
         `when`(root.windowToken).thenReturn(windowToken)
         `when`(root.isAttachedToWindow).thenReturn(true)
 
-        wallaperController = WallpaperController(wallpaperManager, wallpaperRepository)
+        wallaperController = WallpaperController(wallpaperManager, wallpaperRepository, FakeSettings())
 
         wallaperController.rootView = root
     }

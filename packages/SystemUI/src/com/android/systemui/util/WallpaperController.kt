@@ -20,11 +20,15 @@ import android.app.WallpaperManager
 import android.util.Log
 import android.view.View
 import com.android.systemui.dagger.SysUISingleton
+import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.wallpapers.data.repository.WallpaperRepository
 import javax.inject.Inject
 import kotlin.math.max
 
 private const val TAG = "WallpaperController"
+
+/** Settings.Secure key owned by the launcher's "Wallpaper motion" switch (1 = on, 0 = off). */
+private const val WALLPAPER_MOTION_SETTING = "launcher_wallpaper_motion"
 
 /**
  * Controller for wallpaper-related logic.
@@ -37,6 +41,7 @@ class WallpaperController
 constructor(
     private val wallpaperManager: WallpaperManager,
     private val wallpaperRepository: WallpaperRepository,
+    private val secureSettings: SecureSettings,
 ) {
 
     var rootView: View? = null
@@ -51,10 +56,23 @@ constructor(
     private val shouldUseDefaultUnfoldTransition: Boolean
         get() = wallpaperRepository.wallpaperInfo.value?.shouldUseDefaultUnfoldTransition() ?: true
 
+    /**
+     * Zooms the wallpaper out while the notification shade opens.
+     *
+     * @param zoomOut zoom amount from 0 (none) to 1 (full); forced to 0 while the launcher's
+     *   "Wallpaper motion" switch is off.
+     */
     fun setNotificationShadeZoom(zoomOut: Float) {
-        notificationShadeZoomOut = zoomOut
+        notificationShadeZoomOut = if (isWallpaperMotionEnabled()) zoomOut else 0f
         updateZoom()
     }
+
+    /**
+     * @return false when the user turned off wallpaper motion in the launcher settings; true when
+     *   it is on or was never set.
+     */
+    private fun isWallpaperMotionEnabled(): Boolean =
+        secureSettings.getInt(WALLPAPER_MOTION_SETTING, 1) != 0
 
     fun setUnfoldTransitionZoom(zoomOut: Float) {
         if (shouldUseDefaultUnfoldTransition) {
