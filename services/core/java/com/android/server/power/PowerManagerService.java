@@ -332,7 +332,8 @@ public final class PowerManagerService extends SystemService
 
     private static final SimpleDateFormat DATE_FORMAT = new SimpleDateFormat("MM-dd HH:mm:ss.SSS");
 
-    private static final int DEFAULT_BUTTON_ON_DURATION = 5 * 1000;
+    // Default button backlight timeout; keep in sync with LineageParts' ButtonBacklightBrightness.
+    private static final int DEFAULT_BUTTON_ON_DURATION = 1 * 1000;
 
     private final Context mContext;
     private final ServiceThread mHandlerThread;
@@ -3342,8 +3343,19 @@ public final class PowerManagerService extends SystemService
                                 }
                                 final long lastButtonActivityTimeout = mButtonTimeout +
                                         powerGroup.getLastButtonActivityTimeLocked();
+                                // A window asking for a button brightness (the button backlight
+                                // settings dialog previewing its slider) gets the keys lit even
+                                // with "only when pressed" or an elapsed button timeout.
+                                final boolean windowOverrideActive = isValidBrightness(
+                                        mButtonBrightnessOverrideFromWindowManager)
+                                        && mButtonBrightnessOverrideFromWindowManager
+                                                > PowerManager.BRIGHTNESS_MIN;
 
-                                if (mButtonTimeout != 0 && now > lastButtonActivityTimeout) {
+                                if (windowOverrideActive && !mProximityPositive) {
+                                    mButtonsLight.setBrightness(buttonBrightness);
+                                    powerGroup.setButtonOnLocked(true);
+                                } else if (mButtonTimeout != 0
+                                        && now > lastButtonActivityTimeout) {
                                     mButtonsLight.setBrightness(BRIGHTNESS_OFF_FLOAT);
                                     powerGroup.setButtonOnLocked(false);
                                 } else {
