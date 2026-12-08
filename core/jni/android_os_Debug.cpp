@@ -774,11 +774,21 @@ static jlong android_os_Debug_getDmabufMappedSizeKb(JNIEnv* env, jobject clazz) 
     return dmabufPss;
 }
 
+/**
+ * @brief  Is the eBPF GPU memory map there? libmeminfo's BpfMapRO aborts the whole process when the
+ *         map cannot be opened, and bpfloader cannot create it on kernels without the
+ *         gpu_mem_total tracepoint (e.g. 3.4 with backported eBPF), so check before reading it.
+ * @return true if the pinned map exists and is readable.
+ */
+static bool gpuMemMapAvailable() {
+    return access("/sys/fs/bpf/map_gpuMem_gpu_mem_total_map", R_OK) == 0;
+}
+
 static jlong android_os_Debug_getGpuTotalUsageKb(JNIEnv* env, jobject clazz) {
     jlong sizeKb = -1;
     uint64_t size;
 
-    if (meminfo::ReadGpuTotalUsageKb(&size)) {
+    if (gpuMemMapAvailable() && meminfo::ReadGpuTotalUsageKb(&size)) {
         sizeKb = size;
     }
 

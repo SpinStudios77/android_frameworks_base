@@ -21,6 +21,7 @@
 #include <jni.h>
 #include <meminfo/sysmeminfo.h>
 #include <procinfo/process.h>
+#include <unistd.h>
 
 #include "core_jni_helpers.h"
 
@@ -162,7 +163,12 @@ static jobjectArray KernelAllocationStats_getDmabufAllocations(JNIEnv *env, jobj
 
 static jobject KernelAllocationStats_getGpuAllocations(JNIEnv *env) {
     std::unordered_map<uint32_t, uint64_t> out;
-    meminfo::ReadPerProcessGpuMem(&out);
+    // libmeminfo's BpfMapRO aborts the process when the eBPF GPU memory map is missing, which it is
+    // on kernels without the gpu_mem_total tracepoint (e.g. 3.4 with backported eBPF): only read
+    // it when it exists, otherwise report no allocations.
+    if (access("/sys/fs/bpf/map_gpuMem_gpu_mem_total_map", R_OK) == 0) {
+        meminfo::ReadPerProcessGpuMem(&out);
+    }
     jobjectArray result = env->NewObjectArray(out.size(), gProcessGpuMemClazz, nullptr);
     if (result == NULL) {
         jniThrowRuntimeException(env, "Cannot create result array");
