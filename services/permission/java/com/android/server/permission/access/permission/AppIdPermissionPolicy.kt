@@ -1671,12 +1671,23 @@ class AppIdPermissionPolicy : SchemePolicy() {
             val shouldGrant =
                 if (packageState.isUpdatedSystemApp) {
                     // For updated system applications, a privileged/oem permission
-                    // is granted only if it had been defined by the original application.
+                    // is granted only if it had been defined by the original application,
+                    // or if the device's privapp allowlist explicitly grants it to this package.
+                    // The latter covers a factory app older than the platform (e.g. a GApps
+                    // package shipping a GmsCore built for the previous Android release): its
+                    // Play Store update requests the new platform's privileged permissions,
+                    // which the allowlist already names, but was denied them and crashed
+                    // (Advanced Protection settings needing MANAGE_ADVANCED_PROTECTION_MODE).
                     val disabledSystemPackageState =
                         newState.externalState.disabledSystemPackageStates[packageState.packageName]
                     val disabledSystemPackage = disabledSystemPackageState?.androidPackage
                     disabledSystemPackage != null &&
-                        permission.name in disabledSystemPackage.requestedPermissions &&
+                        (permission.name in disabledSystemPackage.requestedPermissions ||
+                            (permission.isPrivileged &&
+                                getPrivilegedPermissionAllowlistState(
+                                    disabledSystemPackageState,
+                                    permission.name,
+                                ) == true)) &&
                         shouldGrantPrivilegedOrOemPermission(disabledSystemPackageState, permission)
                 } else {
                     shouldGrantPrivilegedOrOemPermission(packageState, permission)
