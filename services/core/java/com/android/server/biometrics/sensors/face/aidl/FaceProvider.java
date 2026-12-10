@@ -721,7 +721,7 @@ public class FaceProvider implements IBinder.DeathRecipient, ServiceProvider {
     @Override
     public void scheduleGetFeature(int sensorId, @NonNull IBinder token, int userId, int feature,
             @NonNull ClientMonitorCallbackConverter callback, @NonNull String opPackageName) {
-        mHandler.post(() -> {
+        mHandler.post(() -> runWhenSensorAdded(sensorId, SENSOR_WAIT_RETRIES, () -> {
             mFaceSensors.get(sensorId).scheduleFaceUpdateActiveUserClient(userId);
             final List<Face> faces = mFaceSensors.get(sensorId).getFaceUtilsInstance()
                     .getBiometricsForUser(mContext, userId);
@@ -734,7 +734,7 @@ public class FaceProvider implements IBinder.DeathRecipient, ServiceProvider {
                     mContext.getOpPackageName(), sensorId,
                     BiometricLogger.ofUnknown(mContext, mHandler), mBiometricContext, feature);
             scheduleForSensor(sensorId, client);
-        });
+        }));
     }
 
     @Override
@@ -753,7 +753,7 @@ public class FaceProvider implements IBinder.DeathRecipient, ServiceProvider {
     @Override
     public void scheduleInternalCleanup(int sensorId, int userId,
             @Nullable ClientMonitorCallback callback, boolean favorHalEnrollments) {
-        mHandler.post(() -> {
+        mHandler.post(() -> runWhenSensorAdded(sensorId, SENSOR_WAIT_RETRIES, () -> {
             mFaceSensors.get(sensorId).scheduleFaceUpdateActiveUserClient(userId);
             final FaceInternalCleanupClient client =
                     new FaceInternalCleanupClient(mContext,
@@ -770,7 +770,31 @@ public class FaceProvider implements IBinder.DeathRecipient, ServiceProvider {
             }
             scheduleForSensor(sensorId, client, new ClientMonitorCompositeCallback(callback,
                     mBiometricStateCallback));
-        });
+        }));
+    }
+
+    /** How many times (50 ms apart) a task waits for its sensor to be added. */
+    private static final int SENSOR_WAIT_RETRIES = 40;
+
+    /**
+     * Runs {@code task} on the face handler once sensor {@code sensorId} is in mFaceSensors.
+     *
+     * Sensors are added on the registry thread, but connecting to a HIDL HAL there already posts
+     * an internal cleanup and a get-feature to this handler, which can run before the sensor is
+     * added. Such tasks are re-posted for up to {@code retriesLeft} * 50 ms instead of crashing.
+     *
+     * @param sensorId the sensor the task uses
+     * @param retriesLeft how many more 50 ms waits are allowed
+     * @param task the work to run; called on the face handler
+     */
+    private void runWhenSensorAdded(int sensorId, int retriesLeft, @NonNull Runnable task) {
+        if (mFaceSensors.get(sensorId) != null) {
+            task.run();
+        } else if (retriesLeft > 0) {
+            mHandler.postDelayed(() -> runWhenSensorAdded(sensorId, retriesLeft - 1, task), 50);
+        } else {
+            Slog.w(getTag(), "Sensor " + sensorId + " was never added, dropping a scheduled task");
+        }
     }
 
     private BiometricLogger createLogger(int statsAction, int statsClient,
