@@ -171,7 +171,9 @@ public class HidlToAidlSensorAdapter extends Sensor implements IHwBinder.DeathRe
     }
 
     @NonNull AidlSession getSession() {
-        if (mDaemon != null && mSession != null) {
+        // A session keeps the user it was created for and reports it in HAL callbacks (e.g. the
+        // challenge result), so don't reuse one made for an older user (USER_NULL at boot).
+        if (mDaemon != null && mSession != null && mSession.getUserId() == mCurrentUserId) {
             return mSession;
         } else {
             return mSession = new AidlSession(getContext(), this::getIBiometricsFace,
