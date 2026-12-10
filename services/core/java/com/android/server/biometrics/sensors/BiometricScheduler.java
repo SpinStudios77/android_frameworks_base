@@ -346,7 +346,13 @@ public class BiometricScheduler<T, U> {
                 mStopUserClient.start(finishedCallback);
             }
         } else {
-            Slog.e(TAG, "Cannot start next operation.");
+            // No user switch provider (HIDL sensors): the scheduler can't switch users, and each
+            // HIDL operation is already preceded by an update-active-user client. Start the
+            // operation anyway, as before the scheduler became user-aware, instead of blocking
+            // the queue forever behind it (e.g. a client created for USER_NULL).
+            Slog.w(TAG, "No user switch provider, starting operation for user " + nextUserId
+                    + " while the current user is " + currentUserId);
+            startNextOperationIfIdle();
         }
     }
 
