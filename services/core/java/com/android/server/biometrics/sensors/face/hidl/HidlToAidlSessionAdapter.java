@@ -110,8 +110,10 @@ public class HidlToAidlSessionAdapter implements ISession {
         if (!shouldRevoke) {
             Slog.w(TAG, "scheduleRevokeChallenge skipped - challenge still in use: "
                     + mGeneratedChallengeCount);
-            mHidlToAidlCallbackConverter.onError(0 /* deviceId */, mUserId,
-                    BiometricFaceConstants.FACE_ERROR_UNABLE_TO_PROCESS, 0 /* vendorCode */);
+            // The caller's use of the challenge is over; the HAL challenge stays for the other
+            // holder. Report it revoked: FaceRevokeChallengeClient only finishes on
+            // onChallengeRevoked, so an error here left it running and blocked the face queue.
+            mHidlToAidlCallbackConverter.onChallengeRevoked(challenge);
             return;
         }
         mGenerateChallengeCreatedAt = INVALID_VALUE;
