@@ -33,6 +33,7 @@ import android.util.Slog;
 
 import androidx.annotation.NonNull;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -181,6 +182,11 @@ public class FaceSensorConfigurations implements Parcelable {
      */
     public static IFace getIFace(String fqName) {
         if (fqName.contains("virtual")) {
+            if (!isVirtualHalInstalled()) {
+                // Waiting for a lazy service that init doesn't know would block forever.
+                Slog.w(TAG, "Face virtual HAL isn't installed, skipping " + fqName);
+                return null;
+            }
             String fqNameMapped = remapFqName(fqName);
             Slog.i(TAG, "getIFace fqName is mapped: " + fqName + "->" + fqNameMapped);
             try {
@@ -196,6 +202,16 @@ public class FaceSensorConfigurations implements Parcelable {
                 Binder.allowBlocking(ServiceManager.waitForDeclaredService(fqName)));
     }
 
+
+    /**
+     * Whether the face virtual HAL APEX (com.android.hardware.biometrics.face.virtual) is
+     * installed. FaceService always lists a "virtual" instance, but devices may not ship it.
+     *
+     * @return true when the APEX is mounted under /apex
+     */
+    private static boolean isVirtualHalInstalled() {
+        return new File("/apex/com.android.hardware.biometrics.face.virtual").exists();
+    }
 
     /**
      * Returns face sensor props for the HAL {@param instance}.

@@ -676,6 +676,12 @@ public class FaceService extends SystemService {
             final List<ServiceProvider> providers = new ArrayList<>();
             final Pair<String, SensorProps[]> filteredSensorProps = filterAvailableHalInstances(
                             faceSensorConfigurations);
+            if (filteredSensorProps.second == null) {
+                // No usable HAL (e.g. only the uninstalled virtual HAL): register no provider so
+                // that registration still completes.
+                Slog.w(TAG, "No face sensor props for instance " + filteredSensorProps.first);
+                return providers;
+            }
             providers.add(mFaceProviderFunction.getFaceProvider(filteredSensorProps,
                     faceSensorConfigurations.getResetLockoutRequiresChallenge()));
             return providers;
