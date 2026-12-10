@@ -82,6 +82,7 @@ class FaceIconViewController (
         keyguardUpdateMonitor.registerCallback(updateMonitorCallback)
         keyguardStateController.addCallback(keyguardMonitorCallback)
         simLocked = keyguardUpdateMonitor.isSimPinSecure()
+        updateColor()
         update()
     }
 

@@ -193,9 +193,12 @@ class FaceIconView(
          * @param forState the state the icon shows
          */
         private fun applyTint(forState: Int) {
-            imageTintList = ColorStateList.valueOf(
-                if (forState == STATE_FACE_FAILED) failedColor else iconColor
-            )
+            imageTintList = when {
+                forState == STATE_FACE_FAILED -> ColorStateList.valueOf(failedColor)
+                // No accent color yet: keep the drawable's own color rather than transparent.
+                iconColor == 0 -> null
+                else -> ColorStateList.valueOf(iconColor)
+            }
         }
 
         /**
