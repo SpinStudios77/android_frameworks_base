@@ -145,6 +145,7 @@ import com.android.server.backup.BackupManagerService;
 import com.android.server.biometrics.AuthService;
 import com.android.server.biometrics.BiometricService;
 import com.android.server.biometrics.sensors.face.FaceService;
+import com.android.server.libremobileos.FaceUnlockService;
 import com.android.server.biometrics.sensors.fingerprint.FingerprintService;
 import com.android.server.biometrics.sensors.iris.IrisService;
 import com.android.server.bitmapoffload.BitmapOffloadService;
@@ -2761,6 +2762,11 @@ public final class SystemServer implements Dumpable {
                     = mPackageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT);
 
             if (hasFeatureFace) {
+                // Software face unlock: must be up before FaceService registers its sensors.
+                t.traceBegin("StartLMOFaceUnlockService");
+                mSystemServiceManager.startService(FaceUnlockService.class);
+                t.traceEnd();
+
                 t.traceBegin("StartFaceSensor");
                 final FaceService faceService =
                         mSystemServiceManager.startService(FaceService.class);
