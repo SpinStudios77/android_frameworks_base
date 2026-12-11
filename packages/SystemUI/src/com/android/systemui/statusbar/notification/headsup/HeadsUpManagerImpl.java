@@ -533,9 +533,11 @@ public class HeadsUpManagerImpl
         if (SceneContainerFlag.isEnabled()) {
             pin |= mIsQsExpanded;
         }
-        if (mBypassController.getBypassEnabled()) {
-            pin |= mStatusBarState == StatusBarState.KEYGUARD;
-        }
+        // Don't pin heads-ups on the keyguard for face unlock bypass: that layout needs the
+        // legacy QS (QSImpl's "show collapsed on keyguard"). With Compose QS the heads-up wasn't
+        // drawn; QQS and the brightness slider covered the lock screen instead (e.g. for the
+        // "USB debugging" heads-up after every boot). New notifications now just appear in the
+        // lock screen list, as without bypass.
         if (pin) {
             return true;
         }
