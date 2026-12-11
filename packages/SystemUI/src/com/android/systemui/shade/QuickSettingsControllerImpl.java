@@ -1177,15 +1177,25 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
     }
 
     /** Calculate fraction of current QS expansion state */
+    /**
+     * Computes how far QS is expanded, from its current expansion height.
+     *
+     * @return 0 when collapsed (QQS only) up to 1 when fully expanded; 0 while the QS heights
+     *         aren't known yet.
+     */
     float computeExpansionFraction() {
         if (mAnimatingHiddenFromCollapsed) {
             // When hiding QS from collapsed state, the expansion can sometimes temporarily
             // be larger than 0 because of the timing, leading to flickers.
             return 0.0f;
         }
-        return Math.min(
+        final float fraction = Math.min(
                 1f, (mExpansionHeight - mMinExpansionHeight) / (mMaxExpansionHeight
                         - mMinExpansionHeight));
+        // Before QS is measured (early at boot on slow devices) the min and max heights are
+        // equal, which gives 0 / 0 = NaN. Compose QS treats NaN as "not collapsed" and drew QQS
+        // over the lock screen (hiding its status bar) until something updated the expansion.
+        return Float.isNaN(fraction) ? 0f : fraction;
     }
 
     void updateMinHeight() {
