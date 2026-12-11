@@ -5631,8 +5631,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         }
 
         if (isWakeKey) {
-            // Check proximity only on wake key
-            wakeUpFromWakeKey(event, event.getKeyCode() == KeyEvent.KEYCODE_WAKEUP);
+            // Check proximity (pocket detection) for every wake key except the power button,
+            // which is pressed on purpose: e.g. the home key and double tap to wake (WAKEUP).
+            wakeUpFromWakeKey(event, event.getKeyCode() != KeyEvent.KEYCODE_POWER);
         }
 
         // If the key event is targeted to a specific display, then the user is interacting with
