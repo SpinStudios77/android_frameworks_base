@@ -21,6 +21,7 @@ import static com.android.server.display.color.DisplayTransformManager.LEVEL_COL
 import android.content.Context;
 import android.hardware.display.ColorDisplayManager;
 import android.opengl.Matrix;
+import android.os.SystemProperties;
 import android.util.Slog;
 
 import com.android.internal.R;
@@ -48,9 +49,23 @@ public class ReduceBrightColorsTintController extends TintController {
         }
     }
 
+    /**
+     * Whether Extra dim is applied in hardware by LiveDisplay (through its color calibration
+     * HAL) rather than with a SurfaceFlinger color matrix, which forces GPU composition of every
+     * frame on display hardware that can't apply color matrices (e.g. HWC 1.x).
+     */
+    private static final boolean EXTRA_DIM_IN_HARDWARE =
+            SystemProperties.getBoolean("ro.livedisplay.extra_dim_hw", false);
+
+    /**
+     * The Extra dim color matrix sent to SurfaceFlinger.
+     *
+     * @return identity when off, or when LiveDisplay applies the same dimming in hardware
+     *         (ro.livedisplay.extra_dim_hw); otherwise the dimming matrix
+     */
     @Override
     public float[] getMatrix() {
-        return isActivated() ? Arrays.copyOf(mMatrix, mMatrix.length)
+        return isActivated() && !EXTRA_DIM_IN_HARDWARE ? Arrays.copyOf(mMatrix, mMatrix.length)
                 : ColorDisplayService.MATRIX_IDENTITY;
     }
 
