@@ -726,9 +726,11 @@ public class KeyguardStatusBarViewController extends ViewController<KeyguardStat
             newAlpha = 0.0f;
         }
 
-        boolean hideForBypass =
-                mFirstBypassAttempt && mKeyguardUpdateMonitor.shouldListenForFace()
-                        || mDelayShowingKeyguardStatusBar;
+        // Don't hide the status bar while the first bypass face attempt is only listening: with
+        // a slow (software) face unlock the scan lasts up to ~10 s, about as long as the lock
+        // screen stays on, so the status bar was almost never shown. Still hide it once face
+        // auth succeeded, for a clean unlock transition.
+        boolean hideForBypass = mDelayShowingKeyguardStatusBar;
         int newVisibility =
                 newAlpha != 0f
                         && !mDozing
