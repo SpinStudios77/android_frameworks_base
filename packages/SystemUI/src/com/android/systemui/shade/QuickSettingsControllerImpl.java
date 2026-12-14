@@ -763,7 +763,11 @@ public class QuickSettingsControllerImpl implements QuickSettingsController, Dum
             // in split shade QS don't translate, just (un)squish and overshoot
             return 0;
         }
-        if (mBarState == KEYGUARD && !mKeyguardBypassController.getBypassEnabled()) {
+        // Keep QS off-screen on the keyguard with face unlock bypass too. The bypass layout
+        // (QQS slid in above a pinned heads-up, see HeadsUpManagerImpl) isn't supported with
+        // Compose QS; after boot its appear fraction left QS "in view", and the resulting clip
+        // bound (also the keyguard status bar's top clipping) hid the lock screen status bar.
+        if (mBarState == KEYGUARD) {
             return -mQs.getQsMinExpansionHeight();
         }
         float appearAmount = mNotificationStackScrollLayoutController
