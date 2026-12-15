@@ -79,6 +79,7 @@ import android.os.BatteryManagerInternal;
 import android.os.BatterySaverPolicyConfig;
 import android.os.Binder;
 import android.os.Build;
+import android.os.FileUtils;
 import android.os.Flags;
 import android.os.Handler;
 import android.os.HandlerExecutor;
@@ -160,7 +161,9 @@ import dalvik.annotation.optimization.NeverCompile;
 
 import lineageos.providers.LineageSettings;
 
+import java.io.File;
 import java.io.FileDescriptor;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -1266,6 +1269,10 @@ public final class PowerManagerService extends SystemService
     // Keeps the proximity sensor running while not interactive (see updateProximityKeepWarmLocked)
     private volatile boolean mProximityKeepWarm;
     private SensorEventListener mProximityKeepWarmListener;
+    // Optional raw reading second stage of the wake check (see checkProximityRawAndWake)
+    private String mProximityRawNode;
+    private int mProximityRawNearThreshold;
+    private PowerManager.WakeLock mProximityRawWakeLock;
 
     public PowerManagerService(Context context) {
         this(context, new Injector());
@@ -1704,9 +1711,16 @@ public final class PowerManagerService extends SystemService
                 org.lineageos.platform.internal.R.bool.config_proximityCheckOnWakeEnabledByDefault);
         mProximityTimeOut = resources.getInteger(
                 org.lineageos.platform.internal.R.integer.config_proximityCheckTimeout);
+        mProximityRawNode = resources.getString(
+                org.lineageos.platform.internal.R.string.config_proximityCheckOnWakeRawNode);
+        mProximityRawNearThreshold = resources.getInteger(
+                org.lineageos.platform.internal.R.integer
+                        .config_proximityCheckOnWakeRawNearThreshold);
         if (mProximityWakeSupported) {
             mProximityWakeLock = mContext.getSystemService(PowerManager.class)
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ProximityWakeLock");
+            mProximityRawWakeLock = mContext.getSystemService(PowerManager.class)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ProximityRawWakeLock");
         }
     }
 
@@ -8293,6 +8307,48 @@ public final class PowerManagerService extends SystemService
         }
     }
 
+    /**
+     * Second stage of the proximity check on wake, used when the sensor reported "near" and
+     * config_proximityCheckOnWakeRawNode is set: reads the raw value off the PowerManager thread
+     * (reading it may take a few hundred ms) and wakes up unless it is at least
+     * config_proximityCheckOnWakeRawNearThreshold. Fails open: an unreadable value wakes up,
+     * like the timeout of the first stage.
+     *
+     * @param r the wake-up to run (on mHandler) when the sensor is not really covered.
+     */
+    private void checkProximityRawAndWake(final Runnable r) {
+        mProximityRawWakeLock.acquire();
+        BackgroundThread.getHandler().post(() -> {
+            try {
+                final int raw = readProximityRaw();
+                if (raw >= mProximityRawNearThreshold) {
+                    Slog.w(TAG, "Not waking up. Proximity sensor is blocked (raw " + raw + ").");
+                } else {
+                    Slog.i(TAG, "Proximity near but raw " + raw + " < "
+                            + mProximityRawNearThreshold + ", waking up");
+                    mHandler.post(r);
+                }
+            } finally {
+                mProximityRawWakeLock.release();
+            }
+        });
+    }
+
+    /**
+     * Reads the raw proximity value from config_proximityCheckOnWakeRawNode.
+     *
+     * @return the value, or -1 when the node can't be read or doesn't hold a number.
+     */
+    private int readProximityRaw() {
+        try {
+            return Integer.parseInt(
+                    FileUtils.readTextFile(new File(mProximityRawNode), 32, null).trim());
+        } catch (IOException | NumberFormatException e) {
+            Slog.w(TAG, "Can't read the raw proximity value from " + mProximityRawNode, e);
+            return -1;
+        }
+    }
+
     private void runWithProximityCheck(final Runnable r) {
         if (mHandler.hasMessages(MSG_WAKE_UP)) {
             // A message is already queued
@@ -8334,6 +8390,8 @@ public final class PowerManagerService extends SystemService
                     if (distance >= PROXIMITY_NEAR_THRESHOLD ||
                             distance >= mProximitySensor.getMaximumRange()) {
                         r.run();
+                    } else if (mProximityRawNode != null && !mProximityRawNode.isEmpty()) {
+                        checkProximityRawAndWake(r);
                     } else {
                         Slog.w(TAG, "Not waking up. Proximity sensor is blocked.");
                     }
