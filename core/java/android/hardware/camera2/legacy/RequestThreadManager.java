@@ -81,7 +81,9 @@ public class RequestThreadManager {
     private static final int MAX_IN_FLIGHT_REQUESTS = 2;
 
     private static final int PREVIEW_FRAME_TIMEOUT = 1000; // ms
-    private static final int JPEG_FRAME_TIMEOUT = 4000; // ms (same as CTS for API2)
+    // ms. CTS for API2 uses 4000, but a HAL1 HDR shot (an AE bracket merged by the
+    // camera module before the JPEG) can take longer on old hardware.
+    private static final int JPEG_FRAME_TIMEOUT = 10000;
     private static final int REQUEST_COMPLETE_TIMEOUT = JPEG_FRAME_TIMEOUT;
 
     private static final float ASPECT_RATIO_TOLERANCE = 0.01f;
