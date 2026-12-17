@@ -126,6 +126,12 @@ class AnrHelper {
             TimeoutRecord timeoutRecord, boolean isContinuousAnr) {
         try {
             timeoutRecord.mLatencyTracker.appNotRespondingStarted();
+            if (isContinuousAnr) {
+                // Input ANR: the app counts as unresponsive until the input system reports it
+                // responsive again (AppErrors.handleDismissAnrDialogs), even if this ANR is
+                // skipped below as a duplicate.
+                anrProcess.mErrorState.setInputDispatchingUnresponsive(true);
+            }
             final int incomingPid = anrProcess.mPid;
             timeoutRecord.mLatencyTracker.waitingOnAnrRecordLockStarted();
             synchronized (mAnrRecords) {

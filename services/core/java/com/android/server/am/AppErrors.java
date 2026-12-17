@@ -1115,6 +1115,16 @@ class AppErrors {
         }
         synchronized (mProcLock) {
             final ProcessErrorStateRecord errState = proc.mErrorState;
+            if (data.isContinuousAnr && !errState.isInputDispatchingUnresponsive()) {
+                // Input ANR of an app that is responsive again: it recovered while the ANR was
+                // being reported, or after "Wait" (this is the re-shown dialog). Showing it now
+                // would bring it back after every "Wait", since no new "responsive" event comes.
+                Slog.i(TAG, "Not showing ANR dialog, app is responsive again: " + proc);
+                errState.setNotResponding(false);
+                errState.setNotRespondingReport(null);
+                errState.setAnrData(null);
+                return;
+            }
             errState.setAnrData(data);
             if (!proc.isPersistent()) {
                 packageList = proc.getPackageListWithVersionCode();
@@ -1170,6 +1180,8 @@ class AppErrors {
     void handleDismissAnrDialogs(ProcessRecord proc) {
         synchronized (mProcLock) {
             final ProcessErrorStateRecord errState = proc.mErrorState;
+            // The app is responsive again: an input ANR dialog still being prepared won't show
+            errState.setInputDispatchingUnresponsive(false);
 
             // Cancel any rescheduled ANR dialogs
             mService.mUiHandler.removeMessages(

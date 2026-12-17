@@ -143,6 +143,15 @@ class ProcessErrorStateRecord {
     private AppNotRespondingDialog.Data mAnrData;
 
     /**
+     * Whether input dispatching to the app is unresponsive right now: set when an input ANR
+     * (continuous ANR) is raised, cleared when the input system reports the app responsive again.
+     * The ANR report takes a few seconds, so an app can recover before its dialog shows; the
+     * dialog is then skipped instead of showing for a working app and coming back after every
+     * "Wait" (only a new "responsive" event would cancel the re-show, and none comes).
+     */
+    private volatile boolean mInputDispatchingUnresponsive;
+
+    /**
      * Annotation from process killed due to an ANR.
      */
     @GuardedBy("mService")
@@ -259,6 +268,24 @@ class ProcessErrorStateRecord {
     @GuardedBy(anyOf = {"mService", "mProcLock"})
     AppNotRespondingDialog.Data getAnrData() {
         return mAnrData;
+    }
+
+    /**
+     * Reads whether input dispatching to the app is unresponsive right now.
+     *
+     * @return true between an input ANR and the app becoming responsive again
+     */
+    boolean isInputDispatchingUnresponsive() {
+        return mInputDispatchingUnresponsive;
+    }
+
+    /**
+     * Records whether input dispatching to the app is unresponsive right now.
+     *
+     * @param unresponsive true when an input ANR is raised, false when the app responds again
+     */
+    void setInputDispatchingUnresponsive(boolean unresponsive) {
+        mInputDispatchingUnresponsive = unresponsive;
     }
 
     ProcessErrorStateRecord(ProcessRecord app) {
