@@ -118,29 +118,46 @@ constructor(
     /** Whether the user allows media controls on the lock screen (Show media on lock screen). */
     @Volatile private var mediaOnLockscreenAllowed = true
 
+    /** Whether the lock screen is set to show notifications (Show notifications on lock screen). */
+    @Volatile private var lockscreenNotificationsShown = true
+
+    /** The "skip lock screen" face unlock setting (FACE_UNLOCK_DISMISSES_KEYGUARD). */
+    private var bypassSetting: Boolean = false
+        set(value) {
+            field = value
+            notifyListeners()
+        }
+
     /**
-     * If face unlock dismisses the lock screen or keeps user on keyguard for the current user.
-     * Paused while a media player is active and allowed on the lock screen: the lock screen then
-     * keeps its normal layout with the media player (bypass collapses notifications and media to
-     * icons), and a face unlock stops on it, so the controls can be used.
+     * If a recognised face dismisses the lock screen ("skip lock screen") for the current user.
+     * Paused while a media player is active and allowed on the lock screen, so a face unlock stops
+     * on the lock screen and the media controls can be used. Drives the unlock decisions
+     * ([canBypass], [onBiometricAuthenticated], BiometricUnlockController).
      */
-    var bypassEnabled: Boolean = false
+    val faceUnlockDismissesKeyguard: Boolean
         get() {
             val enabled =
                 when (bypassOverride) {
                     FACE_UNLOCK_BYPASS_ALWAYS -> true
                     FACE_UNLOCK_BYPASS_NEVER -> false
-                    else -> field
+                    else -> bypassSetting
                 }
             return enabled &&
                 !(isMediaActive() && mediaOnLockscreenAllowed) &&
                 keyguardStateController.isFaceEnrolledAndEnabled &&
                 isPostureAllowedForFaceAuth()
         }
-        private set(value) {
-            field = value
-            notifyListeners()
-        }
+
+    /**
+     * Whether the lock screen uses the bypass layout: notifications collapsed into the icon row,
+     * no media player, heads-up notifications shown on the lock screen instead. AOSP ties it to
+     * face unlock skipping the lock screen; here it is only used when the lock screen isn't set to
+     * show notifications. Otherwise the lock screen keeps its normal layout (notification cards,
+     * media player) and a recognised face still dismisses it, the way a fingerprint does (see
+     * [faceUnlockDismissesKeyguard]).
+     */
+    val bypassEnabled: Boolean
+        get() = faceUnlockDismissesKeyguard && !lockscreenNotificationsShown
 
     var bouncerShowing: Boolean = false
     var launchingAffordance: Boolean = false
@@ -179,8 +196,15 @@ constructor(
                     1
                 else 0
             tunerService.addTunable(
-                { key, _ -> bypassEnabled = tunerService.getValue(key, dismissByDefault) != 0 },
+                { key, _ -> bypassSetting = tunerService.getValue(key, dismissByDefault) != 0 },
                 Settings.Secure.FACE_UNLOCK_DISMISSES_KEYGUARD,
+            )
+            tunerService.addTunable(
+                { key, _ ->
+                    lockscreenNotificationsShown = tunerService.getValue(key, 1) != 0
+                    notifyListeners()
+                },
+                Settings.Secure.LOCK_SCREEN_SHOW_NOTIFICATIONS,
             )
             tunerService.addTunable(
                 { key, _ ->
@@ -291,7 +315,7 @@ constructor(
         biometricSourceType: BiometricSourceType,
         isStrongBiometric: Boolean,
     ): Boolean {
-        if (biometricSourceType == BiometricSourceType.FACE && bypassEnabled) {
+        if (biometricSourceType == BiometricSourceType.FACE && faceUnlockDismissesKeyguard) {
             val can = canBypass()
             if (!can && (isPulseExpanding || qsExpanded)) {
                 pendingUnlock = PendingUnlock(biometricSourceType, isStrongBiometric)
@@ -318,9 +342,9 @@ constructor(
         }
     }
 
-    /** If keyguard can be dismissed because of bypass. */
+    /** If keyguard can be dismissed because of bypass (a recognised face, right now). */
     fun canBypass(): Boolean {
-        if (bypassEnabled) {
+        if (faceUnlockDismissesKeyguard) {
             return when {
                 bouncerShowing -> true
                 keyguardTransitionInteractor.getCurrentState() == KeyguardState.ALTERNATE_BOUNCER ->
@@ -354,6 +378,8 @@ constructor(
             pw.println("  mPendingUnlock: $pendingUnlock")
         }
         pw.println("  bypassEnabled: $bypassEnabled")
+        pw.println("  faceUnlockDismissesKeyguard: $faceUnlockDismissesKeyguard")
+        pw.println("  lockscreenNotificationsShown: $lockscreenNotificationsShown")
         pw.println("  canBypass: ${canBypass()}")
         pw.println("  bouncerShowing: $bouncerShowing")
         pw.println(

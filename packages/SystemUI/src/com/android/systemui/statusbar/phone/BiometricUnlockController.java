@@ -686,7 +686,9 @@ public class BiometricUnlockController extends KeyguardUpdateMonitorCallback imp
         final boolean unlockingAllowed =
                 mUpdateMonitor.isUnlockingWithBiometricAllowed(isStrongBiometric);
         final boolean deviceDreaming = mUpdateMonitor.isDreaming();
-        final boolean bypass = mKeyguardBypassController.getBypassEnabled()
+        // Whether a recognised face dismisses the lock screen; not the bypass layout, which is
+        // off while the lock screen shows notifications (KeyguardBypassController).
+        final boolean bypass = mKeyguardBypassController.getFaceUnlockDismissesKeyguard()
                 || mAuthController.isUdfpsFingerDown();
         final boolean isBouncerShowing = mKeyguardViewController.primaryBouncerIsOrWillBeShowing()
                 || mKeyguardTransitionInteractor.getCurrentState()
