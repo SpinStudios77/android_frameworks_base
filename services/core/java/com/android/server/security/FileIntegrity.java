@@ -46,6 +46,11 @@ public final class FileIntegrity {
      */
     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
     public static void setUpFsVerity(@NonNull File file) throws IOException {
+        if (!VerityUtils.isFsVeritySupported()) {
+            // Not supported (device launched before R, e.g. on a kernel without fs-verity): don't
+            // open the file just to have the ioctl fail and every caller log a stack trace.
+            return;
+        }
         try (ParcelFileDescriptor pfd = ParcelFileDescriptor.open(file, MODE_READ_ONLY)) {
             setUpFsVerity(pfd);
         }
@@ -63,6 +68,9 @@ public final class FileIntegrity {
     @SystemApi(client = SystemApi.Client.SYSTEM_SERVER)
     public static void setUpFsVerity(@NonNull ParcelFileDescriptor parcelFileDescriptor)
             throws IOException {
+        if (!VerityUtils.isFsVeritySupported()) {
+            return;
+        }
         VerityUtils.setUpFsverity(parcelFileDescriptor.getFd());
     }
 }
