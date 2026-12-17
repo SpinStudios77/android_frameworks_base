@@ -827,6 +827,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     private int mTorchTimeout;
     private PendingIntent mTorchOffPendingIntent;
 
+    /** Settings.Secure key of the three-finger swipe screenshot gesture (1 = on, default off). */
+    private static final String THREE_FINGER_SCREENSHOT = "three_finger_screenshot";
+    private ThreeFingerSwipeListener mThreeFingerSwipeListener;
+
     private boolean mLongSwipeDown;
     private CameraAvailbilityListener mCameraAvailabilityListener;
     private ScreenshotHelper mScreenshotHelper;
@@ -1017,6 +1021,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(LineageSettings.System.getUriFor(
                     LineageSettings.System.TORCH_LONG_PRESS_POWER_GESTURE), false, this,
+                    UserHandle.USER_ALL);
+            resolver.registerContentObserver(Settings.Secure.getUriFor(
+                    THREE_FINGER_SCREENSHOT), false, this,
                     UserHandle.USER_ALL);
             resolver.registerContentObserver(LineageSettings.System.getUriFor(
                     LineageSettings.System.TORCH_LONG_PRESS_POWER_TIMEOUT), false, this,
@@ -2628,6 +2635,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mHandler = new PolicyHandler(injector.getLooper());
         mScreenshotHelper = new ScreenshotHelper(mContext);
         mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
+        mThreeFingerSwipeListener = new ThreeFingerSwipeListener(mContext, mHandler,
+                () -> takeScreenshot(TAKE_SCREENSHOT_FULLSCREEN, SCREENSHOT_KEY_OTHER));
         mSettingsObserver = new SettingsObserver(mHandler);
         mSettingsObserver.observe();
 
@@ -3418,6 +3427,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
             mTorchTimeout = LineageSettings.System.getIntForUser(
                     resolver, LineageSettings.System.TORCH_LONG_PRESS_POWER_TIMEOUT, 0,
                     UserHandle.USER_CURRENT);
+            // The gesture monitor needs the input and window services, so only after
+            // systemReady; it's created on the handler thread, outside mLock (it takes the WM
+            // lock).
+            final boolean threeFingerScreenshot = mSystemReady && Settings.Secure.getIntForUser(
+                    resolver, THREE_FINGER_SCREENSHOT, 0, UserHandle.USER_CURRENT) == 1;
+            mHandler.post(() -> mThreeFingerSwipeListener.setEnabled(threeFingerScreenshot));
             mWakeOnHomeKeyPress = (LineageSettings.System.getIntForUser(resolver,
                     LineageSettings.System.HOME_WAKE_SCREEN, 1, UserHandle.USER_CURRENT) == 1)
                     && ((mDeviceHardwareWakeKeys & KEY_MASK_HOME) != 0);
