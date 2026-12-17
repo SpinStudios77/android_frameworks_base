@@ -7243,11 +7243,17 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      * navigation bar (LineageSettings.System.FORCE_SHOW_NAVBAR).
      * @param event the key event being queued.
      * @return true if the event should be dropped. Virtual (navigation bar), injected and
-     *         external-keyboard keys are never dropped.
+     *         external-keyboard keys are never dropped, nor the home key when the user kept it
+     *         working (LineageSettings.Secure.NAVBAR_KEEP_HOME_KEY).
      */
     private boolean isDisabledHardwareNavKey(KeyEvent event) {
         switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_HOME:
+                if (mDefaultDisplayPolicy != null
+                        && mDefaultDisplayPolicy.isLineageHomeKeyKept()) {
+                    return false;
+                }
+                break;
             case KeyEvent.KEYCODE_BACK:
             case KeyEvent.KEYCODE_MENU:
             case KeyEvent.KEYCODE_APP_SWITCH:
