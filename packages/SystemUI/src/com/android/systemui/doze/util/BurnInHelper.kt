@@ -20,9 +20,13 @@ import android.util.MathUtils
 import com.android.systemui.shared.Flags
 
 private const val MILLIS_PER_MINUTES = 1000 * 60f
-private const val BURN_IN_PREVENTION_PERIOD_Y = 271f
-private const val BURN_IN_PREVENTION_PERIOD_X = 43f
-private const val BURN_IN_PREVENTION_PERIOD_SCALE = 181f
+// Periods in minutes. AOSP used 271 (y), 43 (x) and 181 (scale): the AOD then moved about 2-3 px
+// a minute and spent hours on the same rows, so a night of AOD still lit the same pixels for
+// long stretches. These periods sweep the whole range within an hour (x in 13 min, y in 59 min,
+// clock size in 37 min; primes, so the pattern rarely repeats), i.e. one visible step a minute.
+private const val BURN_IN_PREVENTION_PERIOD_Y = 59f
+private const val BURN_IN_PREVENTION_PERIOD_X = 13f
+private const val BURN_IN_PREVENTION_PERIOD_SCALE = 37f
 private const val BURN_IN_PREVENTION_PERIOD_PROGRESS = 89f
 
 /**

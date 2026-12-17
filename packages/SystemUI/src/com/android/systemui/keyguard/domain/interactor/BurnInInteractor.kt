@@ -78,6 +78,25 @@ constructor(
     }
 
     /**
+     * Like [burnIn], but the x shift goes both ways around the start position (-x/2..+x/2)
+     * instead of 0..x, for centred views that span most of the width (the AOD indication text),
+     * so a wide range can't push their end off the screen.
+     *
+     * @param xDimenResourceId dimen of the full x range
+     * @param yDimenResourceId dimen of the maximum y offset in either direction
+     * @return the burn-in translation and scale, updated at each doze time tick
+     */
+    fun burnInCentered(xDimenResourceId: Int, yDimenResourceId: Int): Flow<BurnInModel> {
+        return burnIn(xDimenResourceId, yDimenResourceId).map {
+            it.copy(
+                translationX =
+                    it.translationX -
+                        context.resources.getDimensionPixelSize(xDimenResourceId) / 2
+            )
+        }
+    }
+
+    /**
      * Use for max burn-in offsets that are NOT specified in pixels. This flow will recalculate the
      * max burn-in offset on any configuration changes. If the max burn-in offset is specified in
      * pixels, use [burnInOffsetDefinedInPixels].

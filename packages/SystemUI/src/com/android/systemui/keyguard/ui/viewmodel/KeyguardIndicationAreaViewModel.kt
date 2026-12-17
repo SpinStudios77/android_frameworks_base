@@ -83,7 +83,8 @@ constructor(
 
     private val burnIn: Flow<BurnInModel> =
         combine(
-                burnInInteractor.burnIn(
+                // Centred: the indication text is centred and nearly as wide as the screen.
+                burnInInteractor.burnInCentered(
                     xDimenResourceId = R.dimen.burn_in_prevention_offset_x,
                     yDimenResourceId = R.dimen.default_burn_in_prevention_offset,
                 ),
