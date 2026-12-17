@@ -20,6 +20,7 @@ import android.annotation.IntDef
 import android.content.pm.PackageManager
 import android.content.res.Resources
 import android.hardware.biometrics.BiometricSourceType
+import android.os.Looper
 import android.provider.Settings
 import com.android.app.tracing.ListenersTracing.forEachTraced
 import com.android.app.tracing.coroutines.launchTraced as launch
@@ -30,6 +31,8 @@ import com.android.systemui.dagger.qualifiers.Main
 import com.android.systemui.dump.DumpManager
 import com.android.systemui.keyguard.domain.interactor.KeyguardTransitionInteractor
 import com.android.systemui.keyguard.shared.model.KeyguardState
+import com.android.systemui.media.controls.domain.pipeline.MediaDataManager
+import com.android.systemui.media.controls.shared.model.MediaData
 import com.android.systemui.plugins.statusbar.StatusBarStateController
 import com.android.systemui.res.R
 import com.android.systemui.shade.domain.interactor.ShadeInteractor
@@ -64,6 +67,7 @@ constructor(
     devicePostureController: DevicePostureController,
     private val keyguardTransitionInteractor: KeyguardTransitionInteractor,
     dumpManager: DumpManager,
+    private val mediaDataManagerLazy: Lazy<MediaDataManager>,
 ) : Dumpable, StackScrollAlgorithm.BypassController {
 
     @BypassOverride private val bypassOverride: Int
@@ -100,7 +104,26 @@ constructor(
     /** delegates to [bypassEnabled] but conforms to [StackScrollAlgorithm.BypassController] */
     override fun isBypassEnabled() = bypassEnabled
 
-    /** If face unlock dismisses the lock screen or keeps user on keyguard for the current user. */
+    /** Media pipeline, set by [listenForActiveMediaChange] once SystemUI has started. */
+    private var mediaDataManager: MediaDataManager? = null
+
+    /**
+     * Whether a media player is active (playing, or paused but not timed out yet), as last seen.
+     */
+    @Volatile private var hasActiveMedia = false
+
+    /** The [hasActiveMedia] value the bypass listeners were last told about (main thread). */
+    private var notifiedActiveMedia = false
+
+    /** Whether the user allows media controls on the lock screen (Show media on lock screen). */
+    @Volatile private var mediaOnLockscreenAllowed = true
+
+    /**
+     * If face unlock dismisses the lock screen or keeps user on keyguard for the current user.
+     * Paused while a media player is active and allowed on the lock screen: the lock screen then
+     * keeps its normal layout with the media player (bypass collapses notifications and media to
+     * icons), and a face unlock stops on it, so the controls can be used.
+     */
     var bypassEnabled: Boolean = false
         get() {
             val enabled =
@@ -110,6 +133,7 @@ constructor(
                     else -> field
                 }
             return enabled &&
+                !(isMediaActive() && mediaOnLockscreenAllowed) &&
                 keyguardStateController.isFaceEnrolledAndEnabled &&
                 isPostureAllowedForFaceAuth()
         }
@@ -158,6 +182,13 @@ constructor(
                 { key, _ -> bypassEnabled = tunerService.getValue(key, dismissByDefault) != 0 },
                 Settings.Secure.FACE_UNLOCK_DISMISSES_KEYGUARD,
             )
+            tunerService.addTunable(
+                { key, _ ->
+                    mediaOnLockscreenAllowed = tunerService.getValue(key, 1) != 0
+                    notifyListeners()
+                },
+                Settings.Secure.MEDIA_CONTROLS_LOCK_SCREEN,
+            )
             lockscreenUserManager.addUserChangedListener(
                 object : NotificationLockscreenUserManager.UserChangedListener {
                     override fun onUserChanged(userId: Int) {
@@ -183,6 +214,68 @@ constructor(
                     }
                 }
         }
+
+    /**
+     * Follows the media players so that bypass pauses while one is active (see [bypassEnabled]).
+     * Called once at startup, after the dependency graph is built: the media pipeline is resolved
+     * lazily so this controller doesn't pull it in while being constructed.
+     */
+    fun listenForActiveMediaChange() {
+        if (!hasFaceFeature) {
+            return
+        }
+        val manager = mediaDataManagerLazy.get()
+        mediaDataManager = manager
+
+        /** Re-reads whether a player is active and tells the listeners when it changed. */
+        fun update() {
+            val active = manager.hasActiveMedia()
+            hasActiveMedia = active
+            if (active != notifiedActiveMedia) {
+                notifiedActiveMedia = active
+                notifyListeners()
+            }
+        }
+        manager.addListener(
+            object : MediaDataManager.Listener {
+                /**
+                 * A player was added or changed (also when it times out and turns inactive).
+                 *
+                 * @param key player key  @param oldKey previous key, if it changed
+                 * @param data player data  @param immediately whether the UI updates at once
+                 */
+                override fun onMediaDataLoaded(
+                    key: String,
+                    oldKey: String?,
+                    data: MediaData,
+                    immediately: Boolean,
+                ) = update()
+
+                /**
+                 * A player was removed.
+                 *
+                 * @param key player key  @param userInitiated whether the user dismissed it
+                 */
+                override fun onMediaDataRemoved(key: String, userInitiated: Boolean) = update()
+            }
+        )
+        update()
+    }
+
+    /**
+     * Whether a media player is active. On the main thread it asks the media pipeline directly,
+     * so a media UI reacting to a new player before this controller's own listener already sees
+     * bypass paused; other threads get the last value seen.
+     *
+     * @return true while a media player is active
+     */
+    private fun isMediaActive(): Boolean {
+        val manager = mediaDataManager ?: return false
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            hasActiveMedia = manager.hasActiveMedia()
+        }
+        return hasActiveMedia
+    }
 
     private fun notifyListeners() =
         listeners.forEachTraced("KeyguardBypassController") {
@@ -272,6 +365,8 @@ constructor(
         pw.println("  qSExpanded: $qsExpanded")
         pw.println("  hasFaceFeature: $hasFaceFeature")
         pw.println("  postureState: $postureState")
+        pw.println("  hasActiveMedia: $hasActiveMedia")
+        pw.println("  mediaOnLockscreenAllowed: $mediaOnLockscreenAllowed")
     }
 
     /** Registers a listener for bypass state changes. */

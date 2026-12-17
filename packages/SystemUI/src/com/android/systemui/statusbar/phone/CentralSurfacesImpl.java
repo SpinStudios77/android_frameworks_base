@@ -883,6 +883,7 @@ public class CentralSurfacesImpl implements CoreStartable, CentralSurfaces {
         mUiModeManager = mContext.getSystemService(UiModeManager.class);
         mBubblesOptional.ifPresent(this::initBubbles);
         mKeyguardBypassController.listenForQsExpandedChange();
+        mKeyguardBypassController.listenForActiveMediaChange();
 
         mKeyguardIndicationController.init();
 

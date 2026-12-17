@@ -49,6 +49,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import com.android.systemui.media.controls.domain.pipeline.MediaDataManager
 import org.mockito.ArgumentCaptor
 import org.mockito.Captor
 import org.mockito.Mock
@@ -168,6 +169,7 @@ class KeyguardBypassControllerTest(flags: FlagsParameterization) : SysuiTestCase
                 devicePostureController,
                 keyguardTransitionInteractor,
                 dumpManager,
+                { mock(MediaDataManager::class.java) },
             )
     }
 
