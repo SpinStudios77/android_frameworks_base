@@ -4584,6 +4584,14 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
             CollectionUtils.addAll(stagedSplitTypes, apk.getSplitTypes());
         }
 
+        // Google Play has delivered Play services' cloud profile as "<package>.dm" next to a base
+        // APK of another name. It matched no APK, so ART never read it; without a profile a
+        // package used by other apps is compiled with the "speed" filter, which 32-bit dex2oat
+        // cannot finish for Play services. Give such an orphan to the base APK.
+        if (baseApk != null && !isArchivedInstallation()) {
+            maybeStageOrphanDexMetadataForBaseLocked(mResolvedBaseFile, artManagedFilePaths);
+        }
+
         if (com.android.art.flags.Flags.artManagedInstallFilesValidationApi()) {
             validateArtManagedInstallFiles(artManagedFilePaths);
         } else {
@@ -4944,6 +4952,48 @@ public class PackageInstallerSession extends IPackageInstallerSession.Stub {
                 }
             }
         }
+    }
+
+    /**
+     * Brief: when the staged base APK got no dex metadata (.dm) file and exactly one .dm of the
+     * session matched no APK, stages that file as the base APK's .dm. ART checks a profile's and
+     * a vdex's dex checksums before using them, so a .dm that belongs to nothing here is ignored
+     * at dexopt exactly as it was before.
+     *
+     * @param baseFile the staged base APK (stageDir/base.apk)
+     * @param artManagedFilePaths the session's ART-managed install files; updated on a rename
+     * @throws PackageManagerException if the file name is invalid or the rename fails
+     */
+    @GuardedBy("mLock")
+    private void maybeStageOrphanDexMetadataForBaseLocked(File baseFile,
+            List<String> artManagedFilePaths) throws PackageManagerException {
+        final File baseDm = new File(ArtManagedInstallFileHelper.getTargetPathForApk(
+                baseFile.getPath() + ".dm", baseFile.getPath()));
+        if (mResolvedStagedFiles.contains(baseDm)) {
+            return;
+        }
+        String orphan = null;
+        for (String path : artManagedFilePaths) {
+            if (!path.endsWith(".dm") || mResolvedStagedFiles.contains(new File(path))) {
+                continue;
+            }
+            if (orphan != null) {
+                return; // More than one: no way to tell which one is the base APK's.
+            }
+            orphan = path;
+        }
+        if (orphan == null) {
+            return;
+        }
+        final File orphanFile = new File(orphan);
+        if (!FileUtils.isValidExtFilename(orphanFile.getName())) {
+            throw new PackageManagerException(
+                    INSTALL_FAILED_INVALID_APK, "Invalid filename: " + orphanFile);
+        }
+        Slog.i(TAG, "Session " + sessionId + ": using unmatched " + orphanFile.getName()
+                + " as the dex metadata of " + baseFile.getName());
+        stageFileLocked(orphanFile, baseDm);
+        artManagedFilePaths.set(artManagedFilePaths.indexOf(orphan), baseDm.getAbsolutePath());
     }
 
     private IncrementalFileStorages getIncrementalFileStorages() {
