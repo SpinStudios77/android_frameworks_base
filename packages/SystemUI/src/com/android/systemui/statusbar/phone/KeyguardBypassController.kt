@@ -129,10 +129,9 @@ constructor(
         }
 
     /**
-     * If a recognised face dismisses the lock screen ("skip lock screen") for the current user.
-     * Paused while a media player is active and allowed on the lock screen, so a face unlock stops
-     * on the lock screen and the media controls can be used. Drives the unlock decisions
-     * ([canBypass], [onBiometricAuthenticated], BiometricUnlockController).
+     * If a recognised face dismisses the lock screen ("skip lock screen") for the current user,
+     * also while a media player is showing on it. Drives the unlock decisions ([canBypass],
+     * [onBiometricAuthenticated], BiometricUnlockController).
      */
     val faceUnlockDismissesKeyguard: Boolean
         get() {
@@ -143,7 +142,6 @@ constructor(
                     else -> bypassSetting
                 }
             return enabled &&
-                !(isMediaActive() && mediaOnLockscreenAllowed) &&
                 keyguardStateController.isFaceEnrolledAndEnabled &&
                 isPostureAllowedForFaceAuth()
         }
@@ -151,13 +149,17 @@ constructor(
     /**
      * Whether the lock screen uses the bypass layout: notifications collapsed into the icon row,
      * no media player, heads-up notifications shown on the lock screen instead. AOSP ties it to
-     * face unlock skipping the lock screen; here it is only used when the lock screen isn't set to
-     * show notifications. Otherwise the lock screen keeps its normal layout (notification cards,
-     * media player) and a recognised face still dismisses it, the way a fingerprint does (see
+     * face unlock skipping the lock screen; here it is only used when the lock screen has nothing
+     * to show: it isn't set to show notifications, and no media player is active (or allowed) on
+     * it. Otherwise the lock screen keeps its normal layout (notification cards, media player)
+     * until a recognised face dismisses it, the way a fingerprint does (see
      * [faceUnlockDismissesKeyguard]).
      */
     val bypassEnabled: Boolean
-        get() = faceUnlockDismissesKeyguard && !lockscreenNotificationsShown
+        get() =
+            faceUnlockDismissesKeyguard &&
+                !lockscreenNotificationsShown &&
+                !(isMediaActive() && mediaOnLockscreenAllowed)
 
     var bouncerShowing: Boolean = false
     var launchingAffordance: Boolean = false
@@ -240,7 +242,8 @@ constructor(
         }
 
     /**
-     * Follows the media players so that bypass pauses while one is active (see [bypassEnabled]).
+     * Follows the media players so that the bypass layout, which has no room for one, isn't used
+     * while one is active (see [bypassEnabled]).
      * Called once at startup, after the dependency graph is built: the media pipeline is resolved
      * lazily so this controller doesn't pull it in while being constructed.
      */
@@ -289,7 +292,7 @@ constructor(
     /**
      * Whether a media player is active. On the main thread it asks the media pipeline directly,
      * so a media UI reacting to a new player before this controller's own listener already sees
-     * bypass paused; other threads get the last value seen.
+     * the normal layout; other threads get the last value seen.
      *
      * @return true while a media player is active
      */
