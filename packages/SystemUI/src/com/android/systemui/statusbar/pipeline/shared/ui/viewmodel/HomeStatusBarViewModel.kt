@@ -362,6 +362,14 @@ constructor(
             hasShade && isShadeVisibleOnAnyDisplay
         }
 
+    /** Whether the shade covers this status bar, see [toVisibilityModel]. */
+    private val isCoveredByShade: StateFlow<Boolean> =
+        isShadeVisibleOnThisDisplay.stateIn(
+            bgDisplayScope,
+            SharingStarted.WhileSubscribed(),
+            initialValue = false,
+        )
+
     /** Whether keyguard is transitioning from Gone to Dreaming. */
     private val isTransitioningFromGoneToDream: Flow<Boolean> =
         keyguardTransitionInteractor
@@ -662,13 +670,14 @@ constructor(
         combine(
                 shouldHomeStatusBarBeVisible,
                 homeStatusBarInteractor.visibilityViaDisableFlags,
-            ) { shouldStatusBarBeVisible, visibilityViaDisableFlags
+                isCoveredByShade,
+            ) { shouldStatusBarBeVisible, visibilityViaDisableFlags, isCovered
                 ->
                 val showClock =
                     shouldStatusBarBeVisible &&
                         visibilityViaDisableFlags.isClockAllowed
                 // Always use View.GONE here, so that we do not get stray spaces
-                VisibilityModel(showClock.toVisibleOrGone(), visibilityViaDisableFlags.animate)
+                showClock.toVisibilityModel(visibilityViaDisableFlags.animate, isCovered)
             }
             .distinctUntilChanged()
             .logDiffsForTable(
@@ -683,7 +692,8 @@ constructor(
                 shouldHomeStatusBarBeVisible,
                 isAnyChipVisible,
                 homeStatusBarInteractor.visibilityViaDisableFlags,
-            ) { shouldStatusBarBeVisible, anyChipVisible, visibilityViaDisableFlags ->
+                isCoveredByShade,
+            ) { shouldStatusBarBeVisible, anyChipVisible, visibilityViaDisableFlags, isCovered ->
                 val showNotificationIconContainer =
                     if (anyChipVisible) {
                         false
@@ -691,9 +701,9 @@ constructor(
                         shouldStatusBarBeVisible &&
                             visibilityViaDisableFlags.areNotificationIconsAllowed
                     }
-                VisibilityModel(
-                    showNotificationIconContainer.toVisibleOrGone(),
+                showNotificationIconContainer.toVisibilityModel(
                     visibilityViaDisableFlags.animate,
+                    isCovered,
                 )
             }
             .distinctUntilChanged()
@@ -705,12 +715,14 @@ constructor(
             .flowOn(bgDispatcher)
 
     private val isSystemInfoVisible =
-        combine(shouldHomeStatusBarBeVisible, homeStatusBarInteractor.visibilityViaDisableFlags) {
-            shouldStatusBarBeVisible,
-            visibilityViaDisableFlags ->
+        combine(
+            shouldHomeStatusBarBeVisible,
+            homeStatusBarInteractor.visibilityViaDisableFlags,
+            isCoveredByShade,
+        ) { shouldStatusBarBeVisible, visibilityViaDisableFlags, isCovered ->
             val showSystemInfo =
                 shouldStatusBarBeVisible && visibilityViaDisableFlags.isSystemInfoAllowed
-            VisibilityModel(showSystemInfo.toVisibleOrGone(), visibilityViaDisableFlags.animate)
+            showSystemInfo.toVisibilityModel(visibilityViaDisableFlags.animate, isCovered)
         }
 
     override val systemInfoCombinedVis =
@@ -741,6 +753,18 @@ constructor(
     private fun Boolean.toVisibleOrGone(): Int {
         return if (this) View.VISIBLE else View.GONE
     }
+
+    /**
+     * Turns "show this part" into a visibility and whether to animate the change. Nobody can see the
+     * status bar fade out behind the shade, but every frame of it draws a second window during the
+     * first, most expensive frames of the shade's animation.
+     *
+     * @param animate whether changes should be animated in general
+     * @param isCovered whether the shade covers the status bar
+     * @return the model; hiding isn't animated while the status bar is covered
+     */
+    private fun Boolean.toVisibilityModel(animate: Boolean, isCovered: Boolean): VisibilityModel =
+        VisibilityModel(toVisibleOrGone(), shouldAnimateChange = animate && (this || !isCovered))
 
     // Similar to the above, but uses INVISIBLE in place of GONE
     @View.Visibility
