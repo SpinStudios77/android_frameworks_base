@@ -45,8 +45,12 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.os.incremental.IncrementalManager;
 import android.os.incremental.IncrementalStorage;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.StructStat;
 import android.util.ArrayMap;
 import android.util.ArraySet;
+import android.util.LruCache;
 import android.util.Pair;
 import android.util.Slog;
 import android.util.apk.ApkSignatureSchemeV2Verifier;
@@ -59,6 +63,7 @@ import android.util.apk.SignatureInfo;
 import android.util.apk.SignatureNotFoundException;
 import android.util.apk.VerityBuilder;
 
+import com.android.internal.annotations.GuardedBy;
 import com.android.internal.annotations.VisibleForTesting;
 import com.android.internal.security.VerityUtils;
 import com.android.server.pm.pkg.AndroidPackage;
@@ -774,10 +779,90 @@ public class ApkChecksums {
     static final int MIN_BUFFER_SIZE = 4 * 1024;
     static final int MAX_BUFFER_SIZE = 128 * 1024;
 
+    /** Number of whole-file digests to remember. */
+    private static final int DIGEST_CACHE_SIZE = 32;
+
+    /** A file has to be unchanged for this long before its digest is remembered. */
+    private static final long DIGEST_CACHE_MIN_AGE_MS = 5000;
+
+    /** A digest and the state its file was in. */
+    private static final class CachedDigest {
+        final StructStat mStat;
+        final byte[] mDigest;
+
+        CachedDigest(StructStat stat, byte[] digest) {
+            mStat = stat;
+            mDigest = digest;
+        }
+    }
+
+    /**
+     * Whole-file digests calculated since boot, by checksum type and path. Some apps request the
+     * checksum of their own APK every time they start; hashing over 100 MB takes most of a second
+     * of CPU time on slow devices, and longer if it has to be read from storage again.
+     */
+    @GuardedBy("sDigestCache")
+    private static final LruCache<String, CachedDigest> sDigestCache =
+            new LruCache<>(DIGEST_CACHE_SIZE);
+
+    /**
+     * Tells whether a file is certainly unchanged. Every write updates the change time, which
+     * can't be set by anyone.
+     *
+     * @param a earlier state of the file
+     * @param b later state of the file at the same path
+     * @return true if both describe the same file with the same contents
+     */
+    private static boolean isSameFile(StructStat a, StructStat b) {
+        return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size
+                && a.st_mtim.equals(b.st_mtim) && a.st_ctim.equals(b.st_ctim);
+    }
+
+    /**
+     * Calculates the digest of a whole file, or returns the one from last time if the file hasn't
+     * changed since.
+     *
+     * @param file the file
+     * @param type the checksum type, one of the TYPE_WHOLE_ constants
+     * @return the digest, or null if the file can't be read or the type isn't supported
+     */
     private static byte[] getApkChecksum(File file, int type) {
+        final String key = type + ":" + file.getAbsolutePath();
+        try (FileInputStream fis = new FileInputStream(file)) {
+            final StructStat before = Os.fstat(fis.getFD());
+            synchronized (sDigestCache) {
+                final CachedDigest cached = sDigestCache.get(key);
+                if (cached != null && isSameFile(cached.mStat, before)) {
+                    return cached.mDigest.clone();
+                }
+            }
+            final byte[] digest = calculateDigest(fis, file, type);
+            if (digest != null && isSameFile(before, Os.fstat(fis.getFD()))
+                    && System.currentTimeMillis() - before.st_ctim.tv_sec * 1000
+                            > DIGEST_CACHE_MIN_AGE_MS) {
+                synchronized (sDigestCache) {
+                    sDigestCache.put(key, new CachedDigest(before, digest.clone()));
+                }
+            }
+            return digest;
+        } catch (IOException | ErrnoException e) {
+            Slog.e(TAG, "Error reading " + file.getAbsolutePath() + " to compute hash.", e);
+            return null;
+        }
+    }
+
+    /**
+     * Calculates the digest of an open file.
+     *
+     * @param fis stream at the start of the file
+     * @param file the file, for its size and for error messages
+     * @param type the checksum type, one of the TYPE_WHOLE_ constants
+     * @return the digest, or null if the file can't be read or the type isn't supported
+     */
+    private static byte[] calculateDigest(FileInputStream fis, File file, int type) {
         final int bufferSize = (int) Math.max(MIN_BUFFER_SIZE,
                 Math.min(MAX_BUFFER_SIZE, file.length()));
-        try (FileInputStream fis = new FileInputStream(file)) {
+        try {
             final byte[] buffer = new byte[bufferSize];
             int nread = 0;
 
