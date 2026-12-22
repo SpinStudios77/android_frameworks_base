@@ -70,16 +70,13 @@ constructor(
                 legacyShadeExpansion,
                 qsExpansion,
                 useSplitShade ->
-                when (statusBarState) {
-                    // legacyShadeExpansion is 1 instead of 0 when QS is expanded
-                    StatusBarState.SHADE ->
-                        if (!useSplitShade && qsExpansion > 0f) 1f - qsExpansion
-                        else legacyShadeExpansion
-                    StatusBarState.KEYGUARD -> lockscreenShadeExpansion
-                    // dragDownAmount, which drives lockscreenShadeExpansion resets to 0f when
-                    // the pointer is lifted and the lockscreen shade is fully expanded
-                    StatusBarState.SHADE_LOCKED -> 1f
-                }
+                calculateShadeExpansion(
+                    lockscreenShadeExpansion,
+                    statusBarState,
+                    legacyShadeExpansion,
+                    qsExpansion,
+                    useSplitShade,
+                )
             }
             .distinctUntilChanged()
             .traceAsCounter("panel_expansion") { (it * 100f).toInt() }
@@ -95,8 +92,38 @@ constructor(
     override val isQsBypassingShade: Flow<Boolean> = repository.legacyExpandImmediate
     override val isQsFullscreen: Flow<Boolean> = repository.legacyQsFullscreen
 
+    /**
+     * Calculated from the sources, not from [shadeExpansion] and [qsExpansion]. While QS opens,
+     * shadeExpansion is 1 - qsExpansion but arrives a moment later, so combining the two mixed new
+     * and old values. When QS moved in large steps (slow devices), the result dropped far below the
+     * real one for a millisecond, and the status bar started to show and hide itself behind the
+     * open shade.
+     */
     override val anyExpansion: StateFlow<Float> =
-        createAnyExpansionFlow(scope, shadeExpansion, qsExpansion)
+        combine(
+                repository.lockscreenShadeExpansion,
+                keyguardRepository.statusBarState,
+                repository.legacyShadeExpansion,
+                repository.qsExpansion,
+                repository.legacyUseSplitShade,
+            ) {
+                lockscreenShadeExpansion,
+                statusBarState,
+                legacyShadeExpansion,
+                qsExpansion,
+                useSplitShade ->
+                maxOf(
+                    calculateShadeExpansion(
+                        lockscreenShadeExpansion,
+                        statusBarState,
+                        legacyShadeExpansion,
+                        qsExpansion,
+                        useSplitShade,
+                    ),
+                    qsExpansion,
+                )
+            }
+            .stateIn(scope, SharingStarted.Eagerly, 0f)
 
     override val isAnyExpanded =
         repository.legacyExpandedOrAwaitingInputTransfer.stateIn(
@@ -115,6 +142,33 @@ constructor(
 
     override val isUserInteractingWithQs: Flow<Boolean> =
         userInteractingFlow(repository.legacyQsTracking, repository.qsExpansion)
+
+    /**
+     * Calculates how far the notification shade is open.
+     *
+     * @param lockscreenShadeExpansion expansion of the shade on the lock screen
+     * @param statusBarState the [StatusBarState]
+     * @param legacyShadeExpansion expansion of the panel, which is 1 instead of 0 when QS is
+     *   expanded
+     * @param qsExpansion expansion of QS
+     * @param useSplitShade whether shade and QS are shown side by side
+     * @return the expansion, 0 to 1
+     */
+    private fun calculateShadeExpansion(
+        lockscreenShadeExpansion: Float,
+        statusBarState: StatusBarState,
+        legacyShadeExpansion: Float,
+        qsExpansion: Float,
+        useSplitShade: Boolean,
+    ): Float =
+        when (statusBarState) {
+            StatusBarState.SHADE ->
+                if (!useSplitShade && qsExpansion > 0f) 1f - qsExpansion else legacyShadeExpansion
+            StatusBarState.KEYGUARD -> lockscreenShadeExpansion
+            // dragDownAmount, which drives lockscreenShadeExpansion resets to 0f when
+            // the pointer is lifted and the lockscreen shade is fully expanded
+            StatusBarState.SHADE_LOCKED -> 1f
+        }
 
     override fun expandNotificationsShade(loggingReason: String, transitionKey: TransitionKey?) {
         throw UnsupportedOperationException(
