@@ -219,6 +219,7 @@ class CustomizationProviderTest : SysuiTestCase() {
                 previewFactory = previewFactory,
                 mainDispatcher = testDispatcher,
                 backgroundHandler = backgroundHandler,
+                activityManager = mock(),
             )
         underTest.mainDispatcher = testDispatcher
 

@@ -17,11 +17,14 @@
 
 package com.android.systemui.keyguard.ui.preview
 
+import android.app.IActivityManager
+import android.app.IProcessObserver
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
+import android.os.RemoteException
 import android.util.ArrayMap
 import android.util.Log
 import androidx.annotation.VisibleForTesting
@@ -61,11 +64,51 @@ constructor(
     @Application private val applicationScope: CoroutineScope,
     @Main private val mainDispatcher: CoroutineDispatcher,
     @Background private val backgroundHandler: Handler,
+    private val activityManager: IActivityManager,
 ) {
     private val activePreviews: ArrayMap<Pair<IBinder?, Int>, PreviewLifecycleObserver> =
         ArrayMap<Pair<IBinder?, Int>, PreviewLifecycleObserver>()
 
-    fun preview(request: Bundle?): Bundle? {
+    /** The process that requested each active preview. Also guards the observer registration. */
+    private val previewPids = ArrayMap<PreviewLifecycleObserver, Int>()
+
+    /**
+     * Destroys the previews of processes that die, e.g. because the user swiped the app away or the
+     * system needed memory. Such a process can't send its cleanup message, and the death of its
+     * host token doesn't tell either: that is an input token, which lives in system_server. The
+     * preview's full-screen buffers were kept until SystemUI restarted.
+     */
+    private val processObserver =
+        object : IProcessObserver.Stub() {
+            override fun onProcessDied(pid: Int, uid: Int) {
+                backgroundHandler.post { destroyPreviewsOf(pid) }
+            }
+
+            override fun onProcessStarted(
+                pid: Int,
+                processUid: Int,
+                packageUid: Int,
+                packageName: String?,
+                processName: String?,
+            ) {}
+
+            override fun onForegroundActivitiesChanged(
+                pid: Int,
+                uid: Int,
+                foregroundActivities: Boolean,
+            ) {}
+
+            override fun onForegroundServicesChanged(pid: Int, uid: Int, serviceTypes: Int) {}
+        }
+
+    /**
+     * Renders a preview of the lock screen for another process.
+     *
+     * @param request the options sent by that process
+     * @param callingPid its process id; the preview is destroyed when the process dies
+     * @return the surface package and the callback of the preview, or null if there is none
+     */
+    fun preview(request: Bundle?, callingPid: Int): Bundle? {
         if (request == null) {
             return null
         }
@@ -95,6 +138,7 @@ constructor(
             // Destroy any previous renderer associated with this token.
             activePreviews[preview.id]?.let { destroyObserver(it) }
             activePreviews[preview.id] = observer
+            watchProcess(observer, callingPid)
             preview.renderer.render()
             preview.repository.hostToken?.linkToDeath(observer, 0)
             val result = Bundle()
@@ -113,7 +157,59 @@ constructor(
         }
     }
 
+    /**
+     * Remembers which process requested a preview, and starts watching for processes that die.
+     *
+     * @param observer the observer of the preview
+     * @param pid the process that requested it
+     */
+    private fun watchProcess(observer: PreviewLifecycleObserver, pid: Int) {
+        synchronized(previewPids) {
+            if (previewPids.isEmpty()) {
+                try {
+                    activityManager.registerProcessObserver(processObserver)
+                } catch (e: RemoteException) {
+                    Log.e(TAG, "Unable to watch for processes that die", e)
+                }
+            }
+            previewPids[observer] = pid
+        }
+    }
+
+    /**
+     * Forgets a preview, and stops watching processes after the last one.
+     *
+     * @param observer the observer of the preview
+     */
+    private fun unwatchProcess(observer: PreviewLifecycleObserver) {
+        synchronized(previewPids) {
+            if (previewPids.remove(observer) != null && previewPids.isEmpty()) {
+                try {
+                    activityManager.unregisterProcessObserver(processObserver)
+                } catch (e: RemoteException) {
+                    Log.e(TAG, "Unable to stop watching for processes that die", e)
+                }
+            }
+        }
+    }
+
+    /**
+     * Destroys all previews requested by a process.
+     *
+     * @param pid the process
+     */
+    private fun destroyPreviewsOf(pid: Int) {
+        val observers = synchronized(previewPids) { previewPids.filterValues { it == pid }.keys }
+        observers.forEach { destroyObserver(it) }
+    }
+
+    /**
+     * Destroys a preview, unless that has been done already.
+     *
+     * @param observer the observer of the preview
+     */
     private fun destroyObserver(observer: PreviewLifecycleObserver) {
+        unwatchProcess(observer)
         observer.onDestroy()?.let { identifier ->
             if (activePreviews[identifier] === observer) {
                 activePreviews.remove(identifier)

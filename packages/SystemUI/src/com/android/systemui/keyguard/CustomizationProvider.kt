@@ -190,7 +190,7 @@ class CustomizationProvider : ContentProvider(), ContentProviderContextInitializ
                     Binder.getCallingUid(),
                 ) == PackageManager.PERMISSION_GRANTED
         ) {
-            previewManager.preview(extras)
+            previewManager.preview(extras, Binder.getCallingPid())
         } else {
             null
         }
