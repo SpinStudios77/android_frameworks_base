@@ -485,12 +485,17 @@ constructor(
                                     else -> leftClock
                                 }
 
-                            // Hide all clocks first
-                            leftClock.visibility = View.GONE
-                            centerClock.visibility = View.GONE
-                            rightClock.visibility = View.GONE
+                            // Hide the other clocks, but not the active one. Hiding it just to show
+                            // it again laid it out and ran its fade-in (from 1 to 1) every time
+                            // anything in the state changed. Opening the shade does that, so the
+                            // status bar was drawn in every frame of the shade's animation.
+                            listOf(leftClock, centerClock, rightClock).forEach { clock ->
+                                if (clock !== activeClock) {
+                                    clock.visibility = View.GONE
+                                }
+                            }
 
-                            // Show only the active one
+                            // Show or hide the active one
                             activeClock.adjustVisibility(finalVisibility)
                         }
                     }
