@@ -49,9 +49,72 @@ jint LIBLOAD_FAILED_TO_LOAD_LIBRARY;
 jint LIBLOAD_FAILED_JNI_CALL;
 jint LIBLOAD_FAILED_TO_FIND_NAMESPACE;
 
+#if !defined(__LP64__)
+// Whether the reserved address range is really reserved in this process, see ChooseAddressRange().
+bool gClaimed = false;
+
+/**
+ * @brief  Chooses the address range for the library, without reserving it
+ *
+ * In 32-bit processes the size of the library is a noticeable part of the whole address space, and
+ * most of them never load it, for example games that need every address for themselves. So the zygote
+ * only decides on a place, and the processes that load the library take it then (ClaimAddressRange()).
+ *
+ * The kernel gives out addresses from the top downwards, and the Java heap starts at the bottom. So
+ * the first free place above the heap is the one that is used last, and most likely still free.
+ * It is moved up by a random distance, so that nobody can know the library's address.
+ *
+ * @param  vsize  size in bytes
+ * @return true if there is such a place; gReservedAddress and gReservedSize are set then
+ */
+bool ChooseAddressRange(size_t vsize) {
+  constexpr uintptr_t kStep = 0x2000000, kStart = 0x4000000, kEnd = 0x70000000;
+  constexpr uintptr_t kUnit = 0x10000;
+  const uintptr_t distance = arc4random_uniform(0x8000000 / kUnit) * kUnit;
+  for (uintptr_t base = kStart; base < kEnd; base += kStep) {
+    void* wanted = reinterpret_cast<void*>(base);
+    // The address is only a wish: nothing is replaced if something is there.
+    void* addr = mmap(wanted, distance + vsize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (addr == MAP_FAILED) continue;
+    munmap(addr, distance + vsize);
+    if (addr != wanted) continue;
+    gReservedAddress = reinterpret_cast<void*>(base + distance);
+    gReservedSize = vsize;
+    ALOGV("Chose %zd bytes at %p", vsize, gReservedAddress);
+    return true;
+  }
+  return false;
+}
+#endif
+
+/**
+ * @brief  Reserves the address range for the library in this process, if that hasn't been done yet
+ * @return false if something else is there by now. The library can only be loaded elsewhere then,
+ *         without sharing the memory of its relocated data with other processes.
+ */
+bool ClaimAddressRange() {
+#if !defined(__LP64__)
+  if (gClaimed) return true;
+  void* addr =
+      mmap(gReservedAddress, gReservedSize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (addr != gReservedAddress) {
+    if (addr != MAP_FAILED) munmap(addr, gReservedSize);
+    ALOGW("The address range for libwebviewchromium.so at %p is in use", gReservedAddress);
+    return false;
+  }
+  prctl(PR_SET_VMA, PR_SET_VMA_ANON_NAME, addr, gReservedSize, "libwebview reservation");
+  gClaimed = true;
+#endif
+  return true;
+}
+
 jboolean DoReserveAddressSpace(jlong size) {
   size_t vsize = static_cast<size_t>(size);
 
+#if !defined(__LP64__)
+  if (ChooseAddressRange(vsize)) return JNI_TRUE;
+  gClaimed = true;
+#endif
   void* addr = mmap(NULL, vsize, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (addr == MAP_FAILED) {
     ALOGE("Failed to reserve %zd bytes of address space for future load of "
@@ -89,6 +152,11 @@ jboolean DoCreateRelroFile(JNIEnv* env, const char* lib, const char* relro,
       android::FindNamespaceByClassLoader(env, clazzLoader);
   if (ns == NULL) {
     ALOGE("Failed to find classloader namespace");
+    return JNI_FALSE;
+  }
+  if (!ClaimAddressRange()) {
+    close(tmp_fd);
+    unlink(relro_tmp);
     return JNI_FALSE;
   }
   android_dlextinfo extinfo;
@@ -129,6 +197,10 @@ jint DoLoadWithRelroFile(JNIEnv* env, const char* lib, const char* relro,
   if (ns == NULL) {
     ALOGE("Failed to find classloader namespace");
     return LIBLOAD_FAILED_TO_FIND_NAMESPACE;
+  }
+  if (!ClaimAddressRange()) {
+    close(relro_fd);
+    return LIBLOAD_FAILED_TO_LOAD_LIBRARY;
   }
   android_dlextinfo extinfo;
   extinfo.flags = ANDROID_DLEXT_RESERVED_ADDRESS | ANDROID_DLEXT_USE_RELRO |
