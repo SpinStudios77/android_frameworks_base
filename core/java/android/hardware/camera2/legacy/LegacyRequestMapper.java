@@ -74,7 +74,7 @@ public class LegacyRequestMapper {
      * fps ranges covers N (see LegacyMetadataMapper); requests for them pass through as
      * preview-fps-range N000,N000, which QCamera-based HALs accept inside a listed range.
      */
-    static final int[] STANDARD_FIXED_FPS = {15, 24, 30};
+    static final int[] STANDARD_FIXED_FPS = {15, 24, 30, 60};
 
     /**
      * Whether a fixed frame rate lies inside one of the HAL's preview fps ranges.

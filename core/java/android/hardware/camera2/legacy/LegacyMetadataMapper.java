@@ -468,6 +468,7 @@ public class LegacyMetadataMapper {
             // many HAL1 cameras list a single variable range (Galaxy Note 3: 7-120 fps back,
             // 7-30 fps front), which left them no video frame rate at all. Advertise the
             // standard rates that a HAL range covers; LegacyRequestMapper passes them through.
+            // The recording stream really delivers them, 60 as well.
             for (int fps : LegacyRequestMapper.STANDARD_FIXED_FPS) {
                 if (LegacyRequestMapper.isFixedFpsCovered(p, fps)) {
                     addRangeIfMissing(ranges, Range.create(fps, fps));
