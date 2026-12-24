@@ -64,4 +64,29 @@ public class BrightnessUtilsTest {
         assertThat(BrightnessUtils.convertGammaToLinearFloat(GAMMA_SPACE_MAX, MIN_FLOAT, MAX_FLOAT))
                 .isEqualTo(MAX_FLOAT);
     }
+
+    @Test
+    public void sliderLevels_shouldBeEvenlySpaced() {
+        final int[] levels = {5, 6, 8, 255};
+
+        assertThat(BrightnessUtils.sliderToBrightness(levels, 0f)).isWithin(1e-6f)
+                .of(4 / 254f);
+        assertThat(BrightnessUtils.sliderToBrightness(levels, 1 / 3f)).isWithin(1e-6f)
+                .of(5 / 254f);
+        assertThat(BrightnessUtils.sliderToBrightness(levels, 0.5f)).isWithin(1e-6f)
+                .of(6 / 254f);
+        assertThat(BrightnessUtils.sliderToBrightness(levels, 1f)).isEqualTo(1f);
+    }
+
+    @Test
+    public void sliderLevels_shouldConvertBack() {
+        final int[] levels = {5, 6, 8, 255};
+
+        assertThat(BrightnessUtils.brightnessToSlider(levels, 0f)).isEqualTo(0f);
+        assertThat(BrightnessUtils.brightnessToSlider(levels, 1f)).isEqualTo(1f);
+        for (float pos = 0; pos <= 1; pos += 0.05f) {
+            assertThat(BrightnessUtils.brightnessToSlider(levels,
+                    BrightnessUtils.sliderToBrightness(levels, pos))).isWithin(1e-4f).of(pos);
+        }
+    }
 }

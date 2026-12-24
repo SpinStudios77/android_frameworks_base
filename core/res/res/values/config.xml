@@ -1593,6 +1593,13 @@
     config_screenBrightnessSettingDefaultFloat instead -->
     <integer name="config_screenBrightnessSettingDefault">102</integer>
 
+    <!-- Brightness levels (1 to 255) at evenly spaced positions of the brightness slider: the
+         first one at its left end, the last one at its right end. For panels that only have few
+         steps, or whose lowest levels all look the same: with the levels where the panel really
+         changes, every step gets the same share of the slider. If this is empty, the slider
+         follows a gamma curve that expects a panel with many even steps. -->
+    <integer-array name="config_screenBrightnessSliderLevels" />
+
     <!-- Maximum screen brightness setting when screen brightness capped in Wear Bedtime mode.
     The value must be in the range [0, 255]. -->
     <integer name="config_screenBrightnessCapForWearBedtimeMode">20</integer>

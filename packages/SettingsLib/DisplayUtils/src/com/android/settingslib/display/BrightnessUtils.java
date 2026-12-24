@@ -16,8 +16,11 @@
 
 package com.android.settingslib.display;
 
+import android.content.res.Resources;
 import android.os.SystemProperties;
 import android.util.MathUtils;
+
+import com.android.internal.annotations.VisibleForTesting;
 
 /** Utility methods for calculating the display brightness. */
 public class BrightnessUtils {
@@ -28,11 +31,55 @@ public class BrightnessUtils {
     public static final int GAMMA_SPACE_MIN = 0;
     public static final int GAMMA_SPACE_MAX = 65535;
 
+    // Levels for brightness 0 and 1, see BrightnessSynchronizer.brightnessFloatToInt()
+    private static final int LEVEL_MIN = 1;
+    private static final int LEVEL_MAX = 255;
+
+    /**
+     * Levels at evenly spaced positions of the slider, from its start to its end. Empty on most
+     * devices, which use the gamma curve below.
+     */
+    private static final int[] sSliderLevels = Resources.getSystem().getIntArray(
+            com.android.internal.R.array.config_screenBrightnessSliderLevels);
+
     // Hybrid Log Gamma constant values
     private static final float R = 0.5f;
     private static final float A = 0.17883277f;
     private static final float B = 0.28466892f;
     private static final float C = 0.55991073f;
+
+    /**
+     * Looks up the brightness for a position of the slider in a list of levels.
+     *
+     * @param levels levels at evenly spaced positions, in ascending order, at least two
+     * @param normalizedVal position of the slider, from 0 to 1
+     * @return brightness from 0 to 1
+     */
+    @VisibleForTesting
+    static float sliderToBrightness(int[] levels, float normalizedVal) {
+        final float pos = MathUtils.constrain(normalizedVal, 0f, 1f) * (levels.length - 1);
+        final int i = Math.min((int) pos, levels.length - 2);
+        return MathUtils.norm(LEVEL_MIN, LEVEL_MAX,
+                MathUtils.lerp(levels[i], levels[i + 1], pos - i));
+    }
+
+    /**
+     * Looks up the position of the slider for a brightness in a list of levels.
+     *
+     * @param levels levels at evenly spaced positions, in ascending order, at least two
+     * @param brightness brightness from 0 to 1
+     * @return position of the slider, from 0 to 1
+     */
+    @VisibleForTesting
+    static float brightnessToSlider(int[] levels, float brightness) {
+        final float level = MathUtils.constrain(MathUtils.lerp(LEVEL_MIN, LEVEL_MAX, brightness),
+                levels[0], levels[levels.length - 1]);
+        int i = 0;
+        while (i < levels.length - 2 && level >= levels[i + 1]) {
+            i++;
+        }
+        return (i + MathUtils.norm(levels[i], levels[i + 1], level)) / (levels.length - 1);
+    }
 
     /**
      * A function for converting from the gamma space that the slider works in to the
@@ -62,6 +109,10 @@ public class BrightnessUtils {
         if (sDisableGammaConversion) {
             return Math.round(MathUtils.lerp(min, max, normalizedVal));
         }
+        if (sSliderLevels.length > 1) {
+            return Math.round(
+                    MathUtils.lerp(min, max, sliderToBrightness(sSliderLevels, normalizedVal)));
+        }
 
         final float ret;
         if (normalizedVal <= R) {
@@ -89,6 +140,9 @@ public class BrightnessUtils {
 
         if (sDisableGammaConversion) {
             return MathUtils.lerp(min, max, normalizedVal);
+        }
+        if (sSliderLevels.length > 1) {
+            return MathUtils.lerp(min, max, sliderToBrightness(sSliderLevels, normalizedVal));
         }
 
         final float ret;
@@ -145,6 +199,10 @@ public class BrightnessUtils {
         if (sDisableGammaConversion) {
             final float normalizedVal = MathUtils.norm(min, max, val);
             return Math.round(MathUtils.lerp(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX, normalizedVal));
+        }
+        if (sSliderLevels.length > 1) {
+            return Math.round(MathUtils.lerp(GAMMA_SPACE_MIN, GAMMA_SPACE_MAX,
+                    brightnessToSlider(sSliderLevels, MathUtils.norm(min, max, val))));
         }
 
         // For some reason, HLG normalizes to the range [0, 12] rather than [0, 1]
