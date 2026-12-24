@@ -2819,6 +2819,13 @@ class StorageManagerService extends IStorageManager.Stub
             mTargetDirtyRatio = DeviceConfig.getInt(DeviceConfig.NAMESPACE_STORAGE_NATIVE_BOOT,
                 "target_dirty_ratio", DEFAULT_TARGET_DIRTY_RATIO);
 
+            // The smart way only cleans if the storage tells how worn it is, see
+            // runSmartIdleMaint(). Old chips and kernels don't, and nothing would clean at all
+            // then, so stay with the traditional way.
+            if (!refreshLifetimeConstraint() && !mPassedLifetimeThresh) {
+                return false;
+            }
+
             // If we use the smart idle maintenance, we need to turn off GC in the traditional idle
             // maintenance to avoid the conflict
             mNeedGC = false;
@@ -2829,7 +2836,6 @@ class StorageManagerService extends IStorageManager.Stub
             } catch (Exception e) {
                 Slog.wtf(TAG, e);
             }
-            refreshLifetimeConstraint();
         }
         return smartIdleMaintEnabled;
     }
