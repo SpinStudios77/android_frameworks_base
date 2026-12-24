@@ -53,6 +53,9 @@ enum class WakeSleepReason(
     /** Waking up due to a user interacting with a biometric. */
     BIOMETRIC(isTouch = false, PowerManager.WAKE_REASON_BIOMETRIC),
 
+    /** Waking up because the charger or a cable was connected or disconnected. */
+    PLUGGED_IN(isTouch = false, PowerManager.WAKE_REASON_PLUGGED_IN),
+
     /** Something else happened to wake up or sleep the device. */
     OTHER(isTouch = false, PowerManager.WAKE_REASON_UNKNOWN),
 
@@ -74,6 +77,7 @@ enum class WakeSleepReason(
                 PowerManager.WAKE_REASON_UNFOLD_DEVICE -> UNFOLD
                 PowerManager.WAKE_REASON_LIFT -> LIFT
                 PowerManager.WAKE_REASON_BIOMETRIC -> BIOMETRIC
+                PowerManager.WAKE_REASON_PLUGGED_IN -> PLUGGED_IN
                 else -> OTHER
             }
         }
