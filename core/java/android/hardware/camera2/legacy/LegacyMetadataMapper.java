@@ -16,6 +16,7 @@
 
 package android.hardware.camera2.legacy;
 
+import android.app.ActivityThread;
 import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -32,6 +33,7 @@ import android.hardware.camera2.params.StreamConfigurationDuration;
 import android.hardware.camera2.utils.ArrayUtils;
 import android.hardware.camera2.utils.ListUtils;
 import android.hardware.camera2.utils.ParamsUtils;
+import android.os.SystemProperties;
 import android.util.Log;
 import android.util.Range;
 import android.util.Size;
@@ -86,6 +88,18 @@ public class LegacyMetadataMapper {
 
     // Maximum difference between a preview size aspect ratio and a jpeg size aspect ratio
     private static final float PREVIEW_ASPECT_RATIO_TOLERANCE = 0.01f;
+
+    /**
+     * Apps that are offered the HAL's video sizes beyond its largest preview size, such as 4K:
+     * package names separated by commas, or "*" for all. Devices set it whose encoder reads the
+     * HAL1 recording stream directly.
+     *
+     * <p>Not all apps, because the stream combinations of a LEGACY camera don't include a
+     * recording larger than the preview. An app that goes by them, like those using CameraX, would
+     * draw the large video itself, and that is far too slow.</p>
+     */
+    private static final String LARGE_VIDEO_PACKAGES_PROPERTY =
+            "ro.camera.legacy_large_video_packages";
 
     /*
      * Development hijinks: Lie about not supporting certain capabilities
@@ -258,6 +272,15 @@ public class LegacyMetadataMapper {
 
     }
 
+    /**
+     * Returns whether this app is offered the HAL's video sizes beyond its largest preview size.
+     */
+    private static boolean offersLargeVideos() {
+        String packages = SystemProperties.get(LARGE_VIDEO_PACKAGES_PROPERTY);
+        return packages.equals("*") || Arrays.asList(packages.split(","))
+                .contains(ActivityThread.currentPackageName());
+    }
+
     private static void mapScalerStreamConfigs(CameraMetadataNative m, Camera.Parameters p) {
 
         ArrayList<StreamConfiguration> availableStreamConfigs = new ArrayList<>();
@@ -334,7 +357,8 @@ public class LegacyMetadataMapper {
          * JPEG aspect ratio, so 4:3 sensors lost 16:9 sizes such as 1920x1080 (Galaxy Note 3)
          * and camera2 video apps lost 1080p. Add back the HAL's video sizes up to the largest
          * preview size: RequestThreadManager feeds a recorder surface of a HAL video size from
-         * the HAL's own video stream, and other outputs are scaled from the preview by GL.
+         * the HAL's own video stream, and other outputs are scaled from the preview by GL. Some
+         * apps get the larger ones too, see LARGE_VIDEO_PACKAGES_PROPERTY.
          */
         List<Camera.Size> implDefinedSizes = new ArrayList<>(previewSizes);
         {
@@ -342,10 +366,10 @@ public class LegacyMetadataMapper {
             Camera.Size maxPreview = SizeAreaComparator.findLargestByArea(
                     p.getSupportedPreviewSizes());
             if (videoSizes != null && maxPreview != null) {
-                long maxPreviewArea = maxPreview.width * (long) maxPreview.height;
+                long maxArea = offersLargeVideos() ? Long.MAX_VALUE
+                        : maxPreview.width * (long) maxPreview.height;
                 for (Camera.Size v : videoSizes) {
-                    if (v.width * (long) v.height <= maxPreviewArea
-                            && !implDefinedSizes.contains(v)) {
+                    if (v.width * (long) v.height <= maxArea && !implDefinedSizes.contains(v)) {
                         implDefinedSizes.add(v);
                     }
                 }
