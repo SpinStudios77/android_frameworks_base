@@ -29,6 +29,8 @@
 #include "android_runtime/android_view_Surface.h"
 #include "android_runtime/android_graphics_SurfaceTexture.h"
 
+#include <cutils/native_handle.h>
+#include <cutils/properties.h>
 #include <gui/IGraphicBufferProducer.h>
 #include <gui/IProducerListener.h>
 #include <gui/Surface.h>
@@ -41,9 +43,11 @@
 #include <utils/ThreadDefs.h>
 
 #include <errno.h>
+#include <fcntl.h>
 #include <stdint.h>
 #include <inttypes.h>
 #include <sys/resource.h>
+#include <unistd.h>
 
 #include <condition_variable>
 #include <deque>
@@ -127,10 +131,11 @@ static void rgbToYuv420(uint8_t* rgbBuf, size_t width, size_t height, android_yc
             cStep, yStride, cStride);
 }
 
-static status_t connectSurface(const sp<Surface>& surface, int32_t maxBufferSlack) {
+static status_t connectSurface(const sp<Surface>& surface, int32_t maxBufferSlack,
+        const sp<SurfaceListener>& listener = nullptr) {
     status_t err = NO_ERROR;
 
-    err = surface->connect(NATIVE_WINDOW_API_CAMERA, nullptr);
+    err = surface->connect(NATIVE_WINDOW_API_CAMERA, listener);
     if (err != OK) {
         ALOGE("%s: Unable to connect to surface, error %s (%d).", __FUNCTION__,
                 strerror(-err), err);
@@ -481,7 +486,7 @@ static void swapRecordingChromaRow(uint8_t* dst, const uint8_t* src, size_t n) {
 }
 
 /*
- * Copies the HAL1 recording stream into a video encoder or GL texture surface.
+ * Passes the HAL1 recording stream on to a video encoder or GL texture surface.
  *
  * With VIDEO_BUFFER_MODE_DATA_CALLBACK_YUV the HAL delivers each recording
  * frame as NV12 pixels in shared memory, laid out as the Venus encoder input
@@ -490,6 +495,13 @@ static void swapRecordingChromaRow(uint8_t* dst, const uint8_t* src, size_t n) {
  * row into a buffer dequeued from the surface, the chroma pairs reversed for
  * an NV21 texture target, and stamped with the HAL timestamp. A frame that
  * finds no free encoder buffer within kDequeueTimeoutNs is dropped.
+ *
+ * On MSM8974 a video encoder doesn't need the copy: the shared memory of a frame
+ * is the ION buffer the camera hardware wrote it to, and the encoder reads that
+ * layout. Such frames are lent: a graphics buffer around the frame's memory is
+ * attached to the encoder's buffer queue, and the frame goes back to the HAL
+ * once the encoder has released that buffer. Copying took 20 to 40 percent of a
+ * processor core at 1080p, and four times as much for 4K.
  *
  * The HAL delivers frames one at a time through a oneway binder queue, so the
  * callback's wall time bounds the HAL's delivery rate. The callback therefore
@@ -502,11 +514,47 @@ static void swapRecordingChromaRow(uint8_t* dst, const uint8_t* src, size_t n) {
  */
 class RecordingStreamBridge : public CameraRecordingFrameSink {
 public:
-    RecordingStreamBridge(const sp<Surface>& surface, uint32_t width, uint32_t height)
+    // Hears that the surface's consumer released a buffer, and tells the bridge.
+    class ReleaseListener : public StubSurfaceListener {
+    public:
+        void setBridge(const sp<RecordingStreamBridge>& bridge) {
+            std::lock_guard<std::mutex> lock(mLock);
+            mBridge = bridge;
+        }
+
+        void onBufferReleased() override {
+            sp<RecordingStreamBridge> bridge;
+            {
+                std::lock_guard<std::mutex> lock(mLock);
+                bridge = mBridge.promote();
+            }
+            if (bridge != nullptr) {
+                bridge->onBufferReleased();
+            }
+        }
+
+        bool needsReleaseNotify() override { return true; }
+
+    private:
+        std::mutex mLock;
+        wp<RecordingStreamBridge> mBridge;  // guarded by mLock
+    };
+
+    // canLend tells whether the consumer is a video encoder, which may be able to
+    // read the camera's own buffers.
+    RecordingStreamBridge(const sp<Surface>& surface, uint32_t width, uint32_t height, bool canLend)
             : mSurface(surface), mWidth(width), mHeight(height),
+              mLending(canLend ? Lending::UNDECIDED : Lending::NO),
               mReleaser(&RecordingStreamBridge::releaseLoop, this) {}
 
-    ~RecordingStreamBridge() override { stopReleaser(); }
+    ~RecordingStreamBridge() override {
+        stopReleaser();
+        for (auto& [binder, lent] : mLent) {
+            lent.buffer.clear();
+            native_handle_close(lent.handle);
+            native_handle_delete(lent.handle);
+        }
+    }
 
     void onRecordingFrame(const sp<Camera>& camera, nsecs_t timestamp,
             const sp<IMemory>& frame) override {
@@ -520,10 +568,17 @@ public:
             // Queued under mLock, so a deactivate() that follows this frame finds
             // its release already queued and waits for it.
             Mutex::Autolock _l(mLock);
+            bool lent = false;
             if (mActive && frame != nullptr) {
-                copyFrame_l(timestamp, sessionMemory_l(frame));
+                if (canLend_l(frame)) {
+                    lent = lendFrame_l(camera, timestamp, frame);
+                } else {
+                    copyFrame_l(timestamp, sessionMemory_l(frame));
+                }
             }
-            queueRelease(camera, frame);
+            if (!lent) {
+                queueRelease(camera, frame);
+            }
         }
         if (restoreNice) {
             setpriority(PRIO_PROCESS, 0, callerNice);
@@ -535,8 +590,18 @@ public:
             Mutex::Autolock _l(mLock);
             mActive = false;
             mSessionMemory.clear();
-            ALOGI("%s: %ux%u recording stream: %" PRIu64 " frames copied, %" PRIu64 " dropped",
-                    __FUNCTION__, mWidth, mHeight, mCopied, mDropped);
+            ALOGI("%s: %ux%u recording stream: %" PRIu64 " frames copied, %" PRIu64 " lent, %"
+                    PRIu64 " dropped", __FUNCTION__, mWidth, mHeight, mCopied, mLentFrames,
+                    mDropped);
+        }
+        // The encoder may still read the last frames. Wait for them, but not for
+        // long: it can keep one until the next frame comes, or be gone already.
+        for (int i = 0; i < kMaxReturnWaits && isAnythingLent(); i++) {
+            usleep(kReturnWaitUs);
+        }
+        {
+            Mutex::Autolock _l(mLock);
+            returnAll_l();
         }
         std::unique_lock<std::mutex> lock(mReleaseLock);
         mReleaseIdle.wait(lock, [this] { return mReleaseQueue.empty() && !mReleasing; });
@@ -549,6 +614,199 @@ private:
     // The HAL recording pool holds far fewer buffers; a larger map means the HAL
     // hands out fresh MemoryBase objects, and the map restarts rather than grows.
     static constexpr size_t kMaxSessionMemory = 64;
+    // Buffers the encoder's queue can hold while frames are lent. More than the
+    // HAL has, so attaching one never has to take the place of another.
+    static constexpr int kLentBuffers = 24;
+    static constexpr int kMaxReturnWaits = 20;
+    static constexpr useconds_t kReturnWaitUs = 5000;
+
+    // What the MSM8974 gralloc puts into a buffer's handle (private_handle_t in its
+    // gralloc_priv.h): two file descriptors, then twelve integers.
+    static constexpr int kMsmFds = 2;
+    static constexpr int kMsmInts = 12;
+    enum { MSM_FD, MSM_FD_METADATA, MSM_MAGIC, MSM_FLAGS, MSM_SIZE, MSM_OFFSET, MSM_TYPE, MSM_BASE,
+            MSM_OFFSET_METADATA, MSM_GPU_ADDRESS, MSM_FORMAT, MSM_WIDTH, MSM_HEIGHT,
+            MSM_BASE_METADATA };
+    static constexpr int kMsmMagic = 0x676d736d;    // "gmsm"
+    static constexpr int kMsmFormatNv12Venus = 0x102;  // HAL_PIXEL_FORMAT_NV12_ENCODEABLE
+    // PRIV_FLAGS_SECURE_BUFFER: gralloc doesn't map the memory. Only the video
+    // hardware reads it, and a 4K frame takes 12 MB of addresses in each process.
+    static constexpr int kMsmFlagUnmapped = 0x400;
+
+    enum class Lending { UNDECIDED, YES, NO };
+
+    // A buffer of the HAL as a graphics buffer.
+    struct Lent {
+        native_handle_t* handle = nullptr;  // the buffer's; it doesn't own it
+        sp<GraphicBuffer> buffer;
+        sp<Camera> camera;                  // these two are set while the encoder has it
+        sp<IMemory> frame;
+    };
+
+    // Returns whether frames can be lent to the encoder. Found out with the first
+    // one: its memory must be a buffer of the camera hardware in the encoder's
+    // layout, and a buffer of the encoder's queue must be described by a handle
+    // this code knows. That buffer is then the pattern for the lent ones.
+    bool canLend_l(const sp<IMemory>& frame) {
+        if (mLending != Lending::UNDECIDED) {
+            return mLending == Lending::YES;
+        }
+        mLending = Lending::NO;
+        if (!property_get_bool("debug.camera.legacy_record_lend", true)) {
+            return false;
+        }
+        ssize_t offset = 0;
+        size_t size = 0;
+        const sp<IMemoryHeap> heap = frame->getMemory(&offset, &size);
+        const size_t stride = ALIGN(mWidth, 128);
+        if (heap == nullptr || offset != 0 || !isDmaBuffer(heap->getHeapID())
+                || size < stride * (ALIGN(mHeight, 32) + (mHeight + 1) / 2)) {
+            return false;
+        }
+        ANativeWindow* anw = mSurface.get();
+        ANativeWindowBuffer* anb;
+        if (native_window_dequeue_buffer_and_wait(anw, &anb) != NO_ERROR) {
+            return false;
+        }
+        const sp<GraphicBuffer> pattern(GraphicBuffer::from(anb));
+        const native_handle_t* h = pattern->handle;
+        if (h->numFds != kMsmFds || h->numInts != kMsmInts || h->data[MSM_MAGIC] != kMsmMagic
+                || h->data[MSM_FORMAT] != kMsmFormatNv12Venus) {
+            anw->cancelBuffer(anw, anb, /*fenceFd*/-1);
+            return false;
+        }
+        if (mSurface->detachBuffer(pattern) != NO_ERROR
+                || mSurface->setMaxDequeuedBufferCount(kLentBuffers) != NO_ERROR) {
+            return false;
+        }
+        mPattern = pattern;
+        mLending = Lending::YES;
+        ALOGI("%s: the encoder reads the camera's %ux%u buffers of %zu bytes directly", __FUNCTION__,
+                mWidth, mHeight, size);
+        return true;
+    }
+
+    // Returns whether a file descriptor stands for a buffer that hardware can use.
+    static bool isDmaBuffer(int fd) {
+        char path[32], target[64];
+        snprintf(path, sizeof(path), "/proc/self/fd/%d", fd);
+        const ssize_t length = readlink(path, target, sizeof(target) - 1);
+        if (length <= 0) {
+            return false;
+        }
+        target[length] = 0;
+        return strstr(target, "dmabuf") != nullptr;
+    }
+
+    // Lends a frame to the encoder. Returns false if that failed: then the frame
+    // is dropped and the caller returns it to the HAL.
+    bool lendFrame_l(const sp<Camera>& camera, nsecs_t timestamp, const sp<IMemory>& frame) {
+        // The binder is kept as the key, so its address can't get a new meaning.
+        Lent& lent = mLent[IInterface::asBinder(frame)];
+        if (lent.frame != nullptr || (lent.buffer == nullptr && !makeBuffer_l(frame, &lent))) {
+            mDropped++;
+            return false;
+        }
+        ANativeWindow* anw = mSurface.get();
+        status_t err = mSurface->attachBuffer(lent.buffer.get());
+        if (err != NO_ERROR) {
+            // The encoder is gone, or it doesn't take the buffer.
+            if (mDropped++ == 0) {
+                ALOGW("%s: can't attach a buffer: %s (%d)", __FUNCTION__, strerror(-err), err);
+            }
+            returnAll_l();
+            return false;
+        }
+        err = native_window_set_buffers_timestamp(anw, timestamp);
+        if (err == NO_ERROR) {
+            err = anw->queueBuffer(anw, lent.buffer.get(), /*fenceFd*/-1);
+        }
+        if (err != NO_ERROR) {
+            ALOGE("%s: queueBuffer failed: %s (%d)", __FUNCTION__, strerror(-err), err);
+            mSurface->detachBuffer(lent.buffer);
+            mDropped++;
+            return false;
+        }
+        lent.camera = camera;
+        lent.frame = frame;
+        mLentFrames++;
+        return true;
+    }
+
+    // Makes a graphics buffer of a frame's memory. Returns false if that failed.
+    bool makeBuffer_l(const sp<IMemory>& frame, Lent* lent) {
+        size_t size = 0;
+        const sp<IMemoryHeap> heap = frame->getMemory(/*offset*/nullptr, &size);
+        native_handle_t* handle = heap != nullptr ? native_handle_clone(mPattern->handle) : nullptr;
+        if (handle == nullptr) {
+            return false;
+        }
+        close(handle->data[MSM_FD]);
+        handle->data[MSM_FD] = fcntl(heap->getHeapID(), F_DUPFD_CLOEXEC, 0);
+        handle->data[MSM_FLAGS] |= kMsmFlagUnmapped;
+        handle->data[MSM_SIZE] = static_cast<int>(size);
+        handle->data[MSM_OFFSET] = 0;
+        handle->data[MSM_BASE] = 0;
+        handle->data[MSM_GPU_ADDRESS] = 0;
+        handle->data[MSM_BASE_METADATA] = 0;
+        lent->handle = handle;
+        lent->buffer = sp<GraphicBuffer>::make(handle, GraphicBuffer::WRAP_HANDLE,
+                mPattern->getWidth(), mPattern->getHeight(), mPattern->getPixelFormat(),
+                mPattern->getLayerCount(), mPattern->getUsage(), mPattern->getStride());
+        return true;
+    }
+
+    // The encoder released a buffer; the release thread takes care of it.
+    void onBufferReleased() {
+        std::lock_guard<std::mutex> lock(mReleaseLock);
+        mBuffersReleased++;
+        mReleaseReady.notify_one();
+    }
+
+    // Takes released buffers out of the encoder's queue and returns their frames to the HAL.
+    void takeBack(int count) {
+        Mutex::Autolock _l(mLock);
+        if (mLending != Lending::YES) {
+            return;
+        }
+        for (; count > 0; count--) {
+            sp<GraphicBuffer> buffer;
+            sp<Fence> fence;
+            if (mSurface->detachNextBuffer(&buffer, &fence) != NO_ERROR) {
+                return;
+            }
+            for (auto& [binder, lent] : mLent) {
+                if (lent.frame != nullptr && lent.buffer->getId() == buffer->getId()) {
+                    returnFrame_l(&lent);
+                    break;
+                }
+            }
+        }
+    }
+
+    void returnFrame_l(Lent* lent) {
+        queueRelease(lent->camera, lent->frame);
+        lent->camera.clear();
+        lent->frame.clear();
+    }
+
+    void returnAll_l() {
+        for (auto& [binder, lent] : mLent) {
+            if (lent.frame != nullptr) {
+                returnFrame_l(&lent);
+            }
+        }
+    }
+
+    bool isAnythingLent() {
+        Mutex::Autolock _l(mLock);
+        for (const auto& [binder, lent] : mLent) {
+            if (lent.frame != nullptr) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // Returns the session's IMemory for frame's HAL buffer, keeping frame as that
     // buffer's IMemory the first time the buffer appears.
@@ -581,7 +839,16 @@ private:
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_URGENT_DISPLAY);
         std::unique_lock<std::mutex> lock(mReleaseLock);
         for (;;) {
-            mReleaseReady.wait(lock, [this] { return mReleaserStopped || !mReleaseQueue.empty(); });
+            mReleaseReady.wait(lock, [this] {
+                return mReleaserStopped || !mReleaseQueue.empty() || mBuffersReleased > 0;
+            });
+            if (mBuffersReleased > 0 && !mReleaserStopped) {
+                const int count = std::exchange(mBuffersReleased, 0);
+                lock.unlock();
+                takeBack(count);
+                lock.lock();
+                continue;
+            }
             if (mReleaseQueue.empty()) {
                 return;
             }
@@ -706,13 +973,19 @@ private:
     const uint32_t mHeight;
     bool mActive = true;
     uint64_t mCopied = 0;
+    uint64_t mLentFrames = 0;
     uint64_t mDropped = 0;
     std::map<const IBinder*, sp<IMemory>> mSessionMemory; // guarded by mLock
+
+    Lending mLending;                    // these three are guarded by mLock
+    sp<GraphicBuffer> mPattern;
+    std::map<sp<IBinder>, Lent> mLent;   // per buffer of the HAL
 
     std::mutex mReleaseLock;
     std::condition_variable mReleaseReady;
     std::condition_variable mReleaseIdle;
     std::deque<std::pair<sp<Camera>, sp<IMemory>>> mReleaseQueue;
+    int mBuffersReleased = 0;            // by the encoder, not taken back yet
     bool mReleasing = false;
     bool mReleaserStopped = false;
     // Declared last: the thread starts in the constructor and uses every member above.
@@ -952,7 +1225,16 @@ static jint LegacyCameraDevice_nativeStartRecordingStream(JNIEnv* env, jobject t
     if (s == nullptr) {
         return BAD_VALUE;
     }
-    status_t err = connectSurface(s, CAMERA_DEVICE_BUFFER_SLACK);
+    int consumerUsage = 0;
+    status_t err = s->query(NATIVE_WINDOW_CONSUMER_USAGE_BITS, &consumerUsage);
+    const bool encoder = (consumerUsage & GRALLOC_USAGE_HW_VIDEO_ENCODER) != 0;
+    sp<RecordingStreamBridge::ReleaseListener> listener;
+    if (encoder) {
+        listener = sp<RecordingStreamBridge::ReleaseListener>::make();
+    }
+    if (err == NO_ERROR) {
+        err = connectSurface(s, CAMERA_DEVICE_BUFFER_SLACK, listener);
+    }
     if (err == NO_ERROR) {
         err = native_window_set_buffers_dimensions(s.get(), width, height);
     }
@@ -961,13 +1243,8 @@ static jint LegacyCameraDevice_nativeStartRecordingStream(JNIEnv* env, jobject t
     // flexible YCbCr_420_888 enum; an encoder takes YCbCr_420_888, which
     // gralloc resolves to its encodeable layout. copyFrame_l writes either
     // through lockYCbCr.
-    int consumerUsage = 0;
     if (err == NO_ERROR) {
-        err = s->query(NATIVE_WINDOW_CONSUMER_USAGE_BITS, &consumerUsage);
-    }
-    if (err == NO_ERROR) {
-        bool textureOnly = (consumerUsage & GRALLOC_USAGE_HW_TEXTURE) != 0
-                && (consumerUsage & GRALLOC_USAGE_HW_VIDEO_ENCODER) == 0;
+        bool textureOnly = (consumerUsage & GRALLOC_USAGE_HW_TEXTURE) != 0 && !encoder;
         err = native_window_set_buffers_format(s.get(), textureOnly
                 ? HAL_PIXEL_FORMAT_YCrCb_420_SP : HAL_PIXEL_FORMAT_YCbCr_420_888);
     }
@@ -981,7 +1258,10 @@ static jint LegacyCameraDevice_nativeStartRecordingStream(JNIEnv* env, jobject t
     s->setDequeueTimeout(RecordingStreamBridge::dequeueTimeoutNs());
 
     sp<RecordingStreamBridge> bridge = sp<RecordingStreamBridge>::make(s,
-            static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height), encoder);
+    if (listener != nullptr) {
+        listener->setBridge(bridge);
+    }
     sp<CameraRecordingFrameSink> previous;
     sp<Camera> c = android_hardware_Camera_setRecordingFrameSink(env, camera, bridge, &previous);
     if (c == nullptr) {
