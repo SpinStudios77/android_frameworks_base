@@ -135,6 +135,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.FileUtils;
+import android.os.GraphicsEnvironment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.IBinder;
@@ -5488,6 +5489,11 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
             final FeatureInfo fi = new FeatureInfo();
             fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
                     FeatureInfo.GL_ES_VERSION_UNDEFINED);
+            // App stores ask on behalf of the apps they want to install, which may run with ANGLE.
+            if (mContext.checkCallingOrSelfPermission(Manifest.permission.INSTALL_PACKAGES)
+                    == PERMISSION_GRANTED) {
+                fi.reqGlEsVersion = GraphicsEnvironment.getMaxGlEsVersion(fi.reqGlEsVersion);
+            }
             res.add(fi);
 
             return new ParceledListSlice<>(res);

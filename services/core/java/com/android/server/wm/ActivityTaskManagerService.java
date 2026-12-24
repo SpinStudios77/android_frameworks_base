@@ -214,6 +214,7 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.FactoryTest;
+import android.os.GraphicsEnvironment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.IUserManager;
@@ -1175,6 +1176,9 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
     @Override
     public ConfigurationInfo getDeviceConfigurationInfo() {
         ConfigurationInfo config = new ConfigurationInfo();
+        // App stores ask on behalf of the apps they want to install, which may run with ANGLE.
+        final boolean installer = checkCallingPermission(Manifest.permission.INSTALL_PACKAGES)
+                == PERMISSION_GRANTED;
         synchronized (mGlobalLock) {
             final Configuration globalConfig = getGlobalConfigurationForCallingPid();
             config.reqTouchScreen = globalConfig.touchscreen;
@@ -1188,7 +1192,8 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
                     && globalConfig.keyboard != Configuration.KEYBOARD_NOKEYS) {
                 config.reqInputFeatures |= ConfigurationInfo.INPUT_FEATURE_HARD_KEYBOARD;
             }
-            config.reqGlEsVersion = GL_ES_VERSION;
+            config.reqGlEsVersion = installer
+                    ? GraphicsEnvironment.getMaxGlEsVersion(GL_ES_VERSION) : GL_ES_VERSION;
         }
         return config;
     }

@@ -23,6 +23,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.FeatureInfo;
 import android.content.pm.IPackageManager;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -69,6 +70,11 @@ public class GraphicsEnvironment {
     private static final String SYSTEM_DRIVER_NAME = "system";
     private static final String SYSTEM_DRIVER_VERSION_NAME = "";
     private static final long SYSTEM_DRIVER_VERSION_CODE = 0;
+    /**
+     * Version of OpenGL ES that ANGLE has, like ro.opengles.version, on devices whose own driver
+     * has an older one.
+     */
+    private static final String PROPERTY_ANGLE_GLES_VERSION = "ro.gfx.angle.gles_version";
     private static final String ANGLE_DRIVER_NAME = "angle";
     private static final String ANGLE_DRIVER_VERSION_NAME = "";
     private static final long ANGLE_DRIVER_VERSION_CODE = 0;
@@ -171,6 +177,27 @@ public class GraphicsEnvironment {
             }
         }
         Trace.traceEnd(Trace.TRACE_TAG_GRAPHICS);
+    }
+
+    /**
+     * Version of OpenGL ES that this app can use.
+     *
+     * @param driverVersion version of the device's own driver, like ro.opengles.version
+     * @return ANGLE's version if the app runs with it, otherwise driverVersion
+     */
+    public int getGlEsVersion(int driverVersion) {
+        return mShouldUseAngle ? getMaxGlEsVersion(driverVersion) : driverVersion;
+    }
+
+    /**
+     * Newest version of OpenGL ES that apps can get on this device. Those that need a newer one
+     * than the driver has run with ANGLE, see {@link #needsAngleForGlEsVersion}.
+     *
+     * @param driverVersion version of the device's own driver, like ro.opengles.version
+     * @return the version of the driver or of ANGLE, whichever is newer
+     */
+    public static int getMaxGlEsVersion(int driverVersion) {
+        return Math.max(driverVersion, SystemProperties.getInt(PROPERTY_ANGLE_GLES_VERSION, 0));
     }
 
     /**
@@ -483,7 +510,7 @@ public class GraphicsEnvironment {
         String allowListPackageList = String.join(" ", angleAllowListPackages);
         Log.v(TAG, "ANGLE allowlist from config: " + allowListPackageList);
         for (String allowedPackage : angleAllowListPackages) {
-            if (allowedPackage.equals(packageName)) {
+            if (matchesPackage(allowedPackage, packageName)) {
                 Log.v(
                         TAG,
                         "Package name "
@@ -513,8 +540,59 @@ public class GraphicsEnvironment {
             }
         }
 
+        if (needsAngleForGlEsVersion(context, packageName)) {
+            Log.v(TAG, packageName + " needs a newer OpenGL ES than the driver has, enabling ANGLE");
+            return ANGLE_GL_DRIVER_CHOICE_ANGLE;
+        }
+
         Log.v(TAG, "No special selections for ANGLE, returning default driver choice");
         return ANGLE_GL_DRIVER_CHOICE_DEFAULT;
+    }
+
+    /**
+     * Compares a package name with an entry of the allowlist.
+     *
+     * @param entry a package name, or the beginning of one followed by '*'
+     * @param packageName name of the app
+     * @return whether the entry is for this app
+     */
+    private static boolean matchesPackage(String entry, String packageName) {
+        return entry.endsWith("*")
+                ? packageName.startsWith(entry.substring(0, entry.length() - 1))
+                : entry.equals(packageName);
+    }
+
+    /**
+     * Whether an app says in its manifest that it needs a version of OpenGL ES that ANGLE has on
+     * this device, but not its own driver. PROPERTY_ANGLE_GLES_VERSION is only set on such devices.
+     *
+     * @param context context of the app
+     * @param packageName name of the app
+     * @return true if the app can only run with ANGLE
+     */
+    private static boolean needsAngleForGlEsVersion(Context context, String packageName) {
+        final int angleVersion = SystemProperties.getInt(PROPERTY_ANGLE_GLES_VERSION, 0);
+        final int driverVersion = SystemProperties.getInt("ro.opengles.version", 0);
+        if (angleVersion <= driverVersion) {
+            return false;
+        }
+        try {
+            final PackageInfo info = context.getPackageManager().getPackageInfo(packageName,
+                    PackageManager.GET_CONFIGURATIONS);
+            if (info.reqFeatures == null) {
+                return false;
+            }
+            for (FeatureInfo feature : info.reqFeatures) {
+                if (feature.name == null && (feature.flags & FeatureInfo.FLAG_REQUIRED) != 0
+                        && feature.reqGlEsVersion > driverVersion
+                        && feature.reqGlEsVersion <= angleVersion) {
+                    return true;
+                }
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            Log.w(TAG, "Can't look up what " + packageName + " needs", e);
+        }
+        return false;
     }
 
     /**

@@ -67,6 +67,7 @@ import android.os.Build;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.Debug;
+import android.os.GraphicsEnvironment;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.IpcDataCache;
@@ -5225,7 +5226,10 @@ public class ActivityManager {
      */
     public ConfigurationInfo getDeviceConfigurationInfo() {
         try {
-            return getTaskService().getDeviceConfigurationInfo();
+            final ConfigurationInfo info = getTaskService().getDeviceConfigurationInfo();
+            info.reqGlEsVersion =
+                    GraphicsEnvironment.getInstance().getGlEsVersion(info.reqGlEsVersion);
+            return info;
         } catch (RemoteException e) {
             throw e.rethrowFromSystemServer();
         }
