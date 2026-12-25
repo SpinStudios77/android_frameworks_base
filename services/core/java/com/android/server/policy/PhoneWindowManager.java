@@ -204,6 +204,7 @@ import android.service.dreams.IDreamManager;
 import android.service.vr.IPersistentVrStateCallbacks;
 import android.speech.RecognizerIntent;
 import android.telecom.TelecomManager;
+import android.util.IntArray;
 import android.util.Log;
 import android.util.MathUtils;
 import android.util.MutableBoolean;
@@ -555,6 +556,9 @@ public class PhoneWindowManager implements WindowManagerPolicy {
     // to hold wakelocks during dispatch and eliminating the critical path.
     volatile boolean mPowerKeyHandled;
     volatile boolean mBackKeyHandled;
+
+    /** Capacitive keys that were pressed while the phone was asleep and are still held. */
+    private final IntArray mKeysIgnoredWhileAsleep = new IntArray();
     volatile boolean mEndCallKeyHandled;
     volatile boolean mPowerButtonLaunchGestureTriggered;
     volatile boolean mPowerButtonLaunchGestureTriggeredDuringGoingToSleep;
@@ -4990,6 +4994,48 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         mDefaultDisplayPolicy.setHdmiPlugged(plugged, true /* force */);
     }
 
+    /**
+     * Says whether an event comes from a capacitive key that was touched while the phone was
+     * asleep, and has to be dropped.
+     *
+     * The keys have power whenever the display is on, also for the always-on display or a
+     * notification that a gesture shows. The key policy sends keys to the lock screen then, so
+     * that a finger next to the display did something, with vibration. Keys that may wake the
+     * phone are not affected. The release belongs to the press: it is dropped if the press was,
+     * even if the phone woke up in between, and passed on otherwise.
+     *
+     * @param event the key event
+     * @param policyFlags its policy flags; capacitive keys have FLAG_VIRTUAL
+     * @param interactive whether the phone is awake
+     * @param isWakeKey whether the key layout lets the key wake the phone
+     * @return true if the event has to be dropped
+     */
+    private boolean isCapacitiveKeyWhileAsleep(KeyEvent event, int policyFlags,
+            boolean interactive, boolean isWakeKey) {
+        final int keyCode = event.getKeyCode();
+        if (event.getAction() != KeyEvent.ACTION_DOWN) {
+            final int index = mKeysIgnoredWhileAsleep.indexOf(keyCode);
+            if (index < 0) {
+                return false;
+            }
+            mKeysIgnoredWhileAsleep.remove(index);
+            return true;
+        }
+        if (mKeysIgnoredWhileAsleep.contains(keyCode)) {
+            if (event.getRepeatCount() > 0) {
+                return true;
+            }
+            mKeysIgnoredWhileAsleep.remove(mKeysIgnoredWhileAsleep.indexOf(keyCode));
+        }
+        if (interactive || isWakeKey || event.getRepeatCount() > 0
+                || (policyFlags & WindowManagerPolicy.FLAG_VIRTUAL) == 0
+                || (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) {
+            return false;
+        }
+        mKeysIgnoredWhileAsleep.add(keyCode);
+        return true;
+    }
+
     // TODO(b/117479243): handle it in InputPolicy
     /** {@inheritDoc} */
     @Override
@@ -5042,6 +5088,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
         // meant to be off. The key disabler HAL only reaches capacitive keys, so a physical home
         // key (Samsung gpio-keys) kept working; drop it here, without waking the screen.
         if (!isInjected && isDisabledHardwareNavKey(event)) {
+            return 0;
+        }
+
+        // Lineage: capacitive keys do nothing until the phone is awake.
+        if (!isInjected && isCapacitiveKeyWhileAsleep(event, policyFlags, interactive,
+                isWakeKey)) {
             return 0;
         }
 
