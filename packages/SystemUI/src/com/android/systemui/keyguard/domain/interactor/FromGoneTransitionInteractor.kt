@@ -34,6 +34,9 @@ import javax.inject.Inject
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 @SysUISingleton
 class FromGoneTransitionInteractor
@@ -68,6 +71,7 @@ constructor(
         listenForGoneToDreaming()
         listenForGoneToLockscreenOrHubOrOccluded()
         listenForGoneToOccluded()
+        listenForKeyguardNoLongerGoingAway()
     }
 
     fun showKeyguard() {
@@ -134,6 +138,53 @@ constructor(
         }
     }
 
+    /**
+     * The keyguard starts going away while the finger is still swiping it up, and this starts the
+     * transition to GONE. If the swipe ends too early, the keyguard stays. It has been showing all
+     * the time then, so [listenForGoneToLockscreenOrHubOrOccluded] doesn't notice, and everything
+     * on the keyguard would stay invisible until the next swipe. So go back to where the swipe
+     * started as soon as the keyguard is no longer going away.
+     */
+    private fun listenForKeyguardNoLongerGoingAway() {
+        if (KeyguardWmStateRefactor.isEnabled) return
+        scope.launch("$TAG#listenForKeyguardNoLongerGoingAway") {
+            keyguardInteractor.isKeyguardGoingAway.collectLatest { isKeyguardGoingAway ->
+                if (isKeyguardGoingAway || !isKeyguardStaying()) return@collectLatest
+
+                // After a very short swipe the transition to GONE may not even have started yet.
+                withTimeoutOrNull(GONE_START_TIMEOUT) {
+                    transitionInteractor.startedKeyguardTransitionStep.first {
+                        inOrTransitioningToRelevantKeyguardState()
+                    }
+                }
+
+                if (inOrTransitioningToRelevantKeyguardState() && isKeyguardStaying()) {
+                    startTransitionTo(
+                        if (keyguardInteractor.isKeyguardOccluded.value) {
+                            KeyguardState.OCCLUDED
+                        } else {
+                            KeyguardState.LOCKSCREEN
+                        },
+                        modeOnCanceled = TransitionModeOnCanceled.REVERSE,
+                        ownerReason = "keyguard is no longer going away",
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Whether a keyguard that has just stopped going away is still there. When the device gets
+     * unlocked, it stops showing before it stops going away. When the device goes to sleep,
+     * [listenForGoneToAodOrDozing] takes care of the transition.
+     *
+     * @return true if the keyguard is showing and the device is awake
+     */
+    private fun isKeyguardStaying(): Boolean {
+        return keyguardInteractor.isKeyguardShowing.value &&
+            powerInteractor.detailedWakefulness.value.isAwake()
+    }
+
     private fun listenForGoneToDreaming() {
         scope.launch("$TAG#listenForGoneToDreaming") {
             keyguardInteractor.isDreaming
@@ -169,6 +220,9 @@ constructor(
     companion object {
         private const val TAG = "FromGoneTransitionInteractor"
         private val DEFAULT_DURATION = 500.milliseconds
+
+        /** How long to wait for a transition to GONE that has been requested, but not started. */
+        private val GONE_START_TIMEOUT = 500.milliseconds
         val TO_AOD_DURATION = 1300.milliseconds
         val TO_DOZING_DURATION = 933.milliseconds
         val TO_DREAMING_DURATION = 933.milliseconds
