@@ -106,6 +106,10 @@ public class SurfaceTextureRenderer {
     // Recording-source frames since the source was last selected, logged when it changes.
     private int mPairedRecordFrames = 0;
     private int mUnpairedRecordFrames = 0;
+    /** Whether a still is being taken, see {@link #setStillRunning}. */
+    private volatile boolean mStillRunning = false;
+    /** The targets of the last preview request, drawn into while a still is being taken. */
+    private List<Long> mLastPreviewSurfaceIds = new ArrayList<>();
     private int mDroppedRecordFrames = 0;
 
     private static final int FLOAT_SIZE_BYTES = 4;
@@ -453,6 +457,18 @@ public class SurfaceTextureRenderer {
     }
 
     /**
+     * Say whether a still is being taken. The request thread waits for it and queues no
+     * preview requests, but HALs with zero shutter lag go on delivering preview frames. They
+     * are drawn into the targets of the last preview request then, so the preview doesn't
+     * freeze.
+     *
+     * @param running {@code true} from the shutter on until the JPEG is there.
+     */
+    public void setStillRunning(boolean running) {
+        mStillRunning = running;
+    }
+
+    /**
      * Stop drawing unpaired recording frames until the next paired one; the request thread
      * calls this when no request remains queued or in flight.
      */
@@ -764,7 +780,8 @@ public class SurfaceTextureRenderer {
      * releases its buffer. A recording frame that finds no queued request draws into the
      * targets of the last paired request with its own timestamp and completes no request, so
      * outputs receive every recording frame while results follow the request rate; that draw
-     * stops {@code UNPAIRED_DRAW_WINDOW_NS} after the last paired frame.
+     * stops {@code UNPAIRED_DRAW_WINDOW_NS} after the last paired frame. A preview frame that
+     * finds no queued request is drawn the same way while a still is being taken.
      * </p>
      *
      * <p>
@@ -816,6 +833,10 @@ public class SurfaceTextureRenderer {
             }
             if (recordFrame) {
                 mDroppedRecordFrames++;
+            } else if (mStillRunning && !mLastPreviewSurfaceIds.isEmpty()) {
+                drawTargets(st, textureId, mLastPreviewSurfaceIds, timestamp, /*request*/null,
+                        /*includeConversions*/false);
+                return;
             }
             if (DEBUG) {
                 Log.d(TAG, "Dropping preview frame.");
@@ -841,6 +862,8 @@ public class SurfaceTextureRenderer {
             mLastTargetSurfaceIds = targetSurfaceIds;
             mLastPairedTimestamp = timestamp;
             mPairedRecordFrames++;
+        } else {
+            mLastPreviewSurfaceIds = targetSurfaceIds;
         }
         targetCollector.previewProduced();
 

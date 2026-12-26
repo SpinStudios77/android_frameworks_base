@@ -238,6 +238,15 @@ public class GLThreadManager {
     }
 
     /**
+     * Say whether a still is being taken; preview frames are drawn without a request then.
+     *
+     * @param running {@code true} from the shutter on until the JPEG is there.
+     */
+    public void setStillRunning(boolean running) {
+        mTextureRenderer.setStillRunning(running);
+    }
+
+    /**
      * End unpaired recording-frame draws until the next frame pairs with a request, in order
      * with queued frames.
      */

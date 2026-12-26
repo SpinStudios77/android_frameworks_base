@@ -383,6 +383,12 @@ public class RequestThreadManager {
         }
     }
 
+    private void setStillRunning(boolean running) {
+        if (mGLThreadManager != null) {
+            mGLThreadManager.setStillRunning(running);
+        }
+    }
+
     private void doJpegCapture(RequestHolder request) {
         if (DEBUG) Log.d(TAG, "doJpegCapturePrepare");
 
@@ -1155,10 +1161,16 @@ public class RequestThreadManager {
                             mFocusStateMapper.processRequestTriggers(request, mParams);
 
                             if (holder.hasJpegTargets()) {
-                                doJpegCapture(holder);
-                                if (!mReceivedJpeg.block(JPEG_FRAME_TIMEOUT)) {
-                                    Log.e(TAG, "Hit timeout for jpeg callback!");
-                                    mCaptureCollector.failNextJpeg();
+                                // The preview goes on meanwhile, if the HAL delivers frames
+                                setStillRunning(true);
+                                try {
+                                    doJpegCapture(holder);
+                                    if (!mReceivedJpeg.block(JPEG_FRAME_TIMEOUT)) {
+                                        Log.e(TAG, "Hit timeout for jpeg callback!");
+                                        mCaptureCollector.failNextJpeg();
+                                    }
+                                } finally {
+                                    setStillRunning(false);
                                 }
                             }
 
