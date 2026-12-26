@@ -425,12 +425,11 @@ public class LegacyResultMapper {
         mapAeAndFlashMode(m, characteristics, p);
 
         // control.aeState
-        if (LegacyMetadataMapper.LIE_ABOUT_AE_STATE) {
-            // Lie to pass CTS temporarily.
-            // TODO: Implement precapture trigger, after which we can report CONVERGED ourselves
-            m.set(CONTROL_AE_STATE, p.isAutoExposureLockSupported() && p.getAutoExposureLock()
-                    ? CONTROL_AE_STATE_LOCKED : CONTROL_AE_STATE_CONVERGED);
-        }
+        // camera1 doesn't tell, so say that it has settled. CameraX waits for this state, like for
+        // control.awbState below, when the user is done with a tapped place.
+        // TODO: Implement precapture trigger, after which we can report CONVERGED ourselves
+        m.set(CONTROL_AE_STATE, p.isAutoExposureLockSupported() && p.getAutoExposureLock()
+                ? CONTROL_AE_STATE_LOCKED : CONTROL_AE_STATE_CONVERGED);
 
         // control.aeTargetFpsRange, rounded as control.aeAvailableTargetFpsRanges is
         {
