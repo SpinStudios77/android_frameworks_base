@@ -4831,6 +4831,14 @@ public class ActivityManagerService extends IActivityManager.Stub
                     instrumentationWatcher = instr2.mWatcher;
                     instrumentationUiConnection = instr2.mUiAutomationConnection;
                 }
+                // ART loads the code of an app in advance, unless it knows that the app is in the
+                // background. The receiver or service that this process was started for would tell
+                // it, but only when that has happened.
+                final HostingRecord startedFor = app.getHostingRecord();
+                if (startedFor != null && !startedFor.isTopApp() && instr2 == null) {
+                    thread.setProcessState(
+                            ActivityManager.PROCESS_STATE_TRANSIENT_BACKGROUND);
+                }
                 thread.bindApplication(
                         processName,
                         appInfo,
