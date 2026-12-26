@@ -428,7 +428,8 @@ public class LegacyResultMapper {
         if (LegacyMetadataMapper.LIE_ABOUT_AE_STATE) {
             // Lie to pass CTS temporarily.
             // TODO: Implement precapture trigger, after which we can report CONVERGED ourselves
-            m.set(CONTROL_AE_STATE, CONTROL_AE_STATE_CONVERGED);
+            m.set(CONTROL_AE_STATE, p.isAutoExposureLockSupported() && p.getAutoExposureLock()
+                    ? CONTROL_AE_STATE_LOCKED : CONTROL_AE_STATE_CONVERGED);
         }
 
         // control.aeTargetFpsRange, rounded as control.aeAvailableTargetFpsRanges is
@@ -493,6 +494,16 @@ public class LegacyResultMapper {
         {
             int awbMode = convertLegacyAwbMode(p.getWhiteBalance());
             m.set(CONTROL_AWB_MODE, awbMode);
+
+            /*
+             * control.awbState: camera1 doesn't tell, so say that it has settled. Without it CameraX
+             * waits for 3 seconds when the user is done with a tapped place, and keeps the
+             * exposure of that place for so long.
+             */
+            m.set(CONTROL_AWB_STATE, p.isAutoWhiteBalanceLockSupported() && p.getAutoWhiteBalanceLock()
+                    ? CONTROL_AWB_STATE_LOCKED
+                    : awbMode == CONTROL_AWB_MODE_AUTO ? CONTROL_AWB_STATE_CONVERGED
+                    : CONTROL_AWB_STATE_INACTIVE);
         }
     }
 
