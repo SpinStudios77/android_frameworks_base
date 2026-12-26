@@ -21,6 +21,7 @@ import android.hardware.camera2.impl.CameraMetadataNative;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.CaptureResult;
 import android.hardware.camera2.utils.ParamsUtils;
+import android.os.SystemClock;
 import android.util.Log;
 
 import java.util.Objects;
@@ -58,6 +59,14 @@ public class LegacyFocusStateMapper {
      */
     private int mAfMoveCallbackRun = -1;
     private String mAfMoveCallbackMode = null;
+
+    /** When the app last asked to focus and hasn't cancelled since; 0 if it didn't. */
+    private long mTriggerTime = 0;
+    /**
+     * CameraX changes the focus mode and starts focusing in two requests, which may arrive the
+     * wrong way round. If the mode changes that soon (ms) after the start, focus again in it.
+     */
+    private static final long TRIGGER_KEEP_MS = 500;
 
     /**
      * Instantiate a new focus state mapper.
@@ -162,9 +171,21 @@ public class LegacyFocusStateMapper {
                 mAfState = CONTROL_AF_STATE_INACTIVE;
             }
             mCamera.cancelAutoFocus();
+
+            if (afTrigger == CONTROL_AF_TRIGGER_IDLE && mTriggerTime != 0
+                    && SystemClock.uptimeMillis() - mTriggerTime < TRIGGER_KEEP_MS
+                    && (Camera.Parameters.FOCUS_MODE_AUTO.equals(afMode)
+                            || Camera.Parameters.FOCUS_MODE_MACRO.equals(afMode))) {
+                afTrigger = CONTROL_AF_TRIGGER_START;
+            }
         }
 
         mAfModePrevious = afMode;
+        if (afTrigger == CONTROL_AF_TRIGGER_START) {
+            mTriggerTime = SystemClock.uptimeMillis();
+        } else if (afTrigger == CONTROL_AF_TRIGGER_CANCEL) {
+            mTriggerTime = 0;
+        }
 
         // Passive AF Scanning
         {
