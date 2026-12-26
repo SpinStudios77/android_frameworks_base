@@ -91,7 +91,7 @@ public class LegacyMetadataMapper {
 
     /**
      * Apps that are offered the HAL's video sizes beyond its largest preview size, such as 4K:
-     * package names separated by commas, or "*" for all. Devices set it whose encoder reads the
+     * endings of package names separated by commas, or "*" for all. Devices set it whose encoder reads the
      * HAL1 recording stream directly.
      *
      * <p>Not all apps, because the stream combinations of a LEGACY camera don't include a
@@ -277,8 +277,12 @@ public class LegacyMetadataMapper {
      */
     private static boolean offersLargeVideos() {
         String packages = SystemProperties.get(LARGE_VIDEO_PACKAGES_PROPERTY);
-        return packages.equals("*") || Arrays.asList(packages.split(","))
-                .contains(ActivityThread.currentPackageName());
+        String app = ActivityThread.currentPackageName();
+        if (packages.isEmpty() || app == null) {
+            return false;
+        }
+        return packages.equals("*")
+                || Arrays.stream(packages.split(",")).anyMatch(app::endsWith);
     }
 
     private static void mapScalerStreamConfigs(CameraMetadataNative m, Camera.Parameters p) {
