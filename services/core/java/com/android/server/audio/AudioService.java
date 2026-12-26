@@ -304,7 +304,6 @@ import java.util.NoSuchElementException;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
@@ -534,6 +533,11 @@ public class AudioService extends IAudioService.Stub
 
     // Increased delay to not interefere with low core app launch latency
     private static final int SCHEDULED_PERMISSION_UPDATE_LONG_DELAY_MS = 500;
+
+    // Delay if anything about any app changed, but no permission was granted or taken away. That
+    // happens several times whenever an app starts, and one update checks 15 permissions of all
+    // apps. After a boot it ran nearly all the time: 14 s of CPU time on a Galaxy Note 3.
+    private static final int SCHEDULED_PERMISSION_UPDATE_APP_CHANGE_DELAY_MS = 2000;
 
     /** @see AudioSystemThread */
     private AudioSystemThread mAudioSystemThread;
@@ -918,7 +922,17 @@ public class AudioService extends IAudioService.Stub
     private final Executor mAudioServerLifecycleExecutor;
     private long mSysPropListenerNativeHandle;
     private CacheWatcher mCacheWatcher;
-    private final List<Future> mScheduledPermissionTasks = new ArrayList();
+
+    private final Object mPermissionSyncLock = new Object();
+    // The next update of the permissions in audioserver, null if none is planned.
+    @GuardedBy("mPermissionSyncLock")
+    private Future<?> mPendingPermissionSync;
+    // When it runs, see SystemClock.uptimeMillis().
+    @GuardedBy("mPermissionSyncLock")
+    private long mPendingPermissionSyncTime;
+    // Number of the update that was planned last.
+    @GuardedBy("mPermissionSyncLock")
+    private int mPermissionSyncNumber;
 
     private IMediaProjectionManager mProjectionService; // to validate projection token
 
@@ -11728,49 +11742,47 @@ public class AudioService extends IAudioService.Stub
         // If not using a scheduled executor service, AudioService was constructed for unit tests,
         // so don't listen for and propagate permission changes to audioserver.
         if (mAudioServerLifecycleExecutor instanceof ScheduledExecutorService exec) {
-            // The order on the task list is an embedding on the scheduling order of the executor,
-            // since we synchronously add the scheduled task to our local queue. This list should
-            // almost always have only two elements, except in cases of serious system contention.
-            Runnable task = () -> {
-                synchronized (mScheduledPermissionTasks) {
-                    mScheduledPermissionTasks.add(exec.schedule(() -> {
-                        try {
-                            // Our goal is to remove all tasks which don't correspond to ourselves
-                            // on this queue. Either they are already done (ahead of us), or we
-                            // should cancel them (behind us), since their work is redundant after
-                            // we fire.
-                            // We must be the first non-completed task in the queue, since the
-                            // execution order matches the queue order. Note, this task is the only
-                            // writer on elements in the queue, and the task is serialized, so
-                            //  => no in-flight cancellation
-                            //  => exists at least one non-completed task (ourselves)
-                            //  => the queue is non-empty (only completed tasks removed)
-                            synchronized (mScheduledPermissionTasks) {
-                                final var iter = mScheduledPermissionTasks.iterator();
-                                while (iter.next().isDone()) {
-                                    iter.remove();
-                                }
-                                // iter is on the first element which is not completed (us)
-                                while (iter.hasNext()) {
-                                    if (!iter.next().cancel(false)) {
-                                        throw new AssertionError(
-                                                "Cancel should be infallible since we" +
-                                                "cancel from the executor");
-                                    }
-                                    iter.remove();
-                                }
-                            }
-                            mPermissionProvider.onPermissionStateChanged();
-                        } catch (Exception e) {
-                            // Handle executor routing exceptions to nowhere
-                            Thread.getDefaultUncaughtExceptionHandler()
-                                    .uncaughtException(Thread.currentThread(), e);
-                        }
-                    }, getAudioPermissionsDelay(), TimeUnit.MILLISECONDS));
-                }
-            };
-            mCacheWatcher = new CacheWatcher(task);
+            mCacheWatcher = new CacheWatcher(() -> schedulePermissionSync(exec,
+                    SCHEDULED_PERMISSION_UPDATE_APP_CHANGE_DELAY_MS));
             mCacheWatcher.start();
+            // The user or the system granted a permission or took one away
+            mContext.getPackageManager().addOnPermissionsChangeListener(
+                    uid -> schedulePermissionSync(exec, getAudioPermissionsDelay()));
+        }
+    }
+
+    /**
+     * Plans an update of the permissions in audioserver. If one is planned already that runs
+     * earlier, it covers this change too.
+     * @param exec runs the update
+     * @param delayMs how long to wait for more changes
+     */
+    private void schedulePermissionSync(ScheduledExecutorService exec, long delayMs) {
+        synchronized (mPermissionSyncLock) {
+            final long time = SystemClock.uptimeMillis() + delayMs;
+            if (mPendingPermissionSync != null) {
+                if (mPendingPermissionSyncTime <= time) {
+                    return;
+                }
+                mPendingPermissionSync.cancel(false);
+            }
+            final int number = ++mPermissionSyncNumber;
+            mPendingPermissionSyncTime = time;
+            mPendingPermissionSync = exec.schedule(() -> {
+                synchronized (mPermissionSyncLock) {
+                    // Changes from now on need another update
+                    if (number == mPermissionSyncNumber) {
+                        mPendingPermissionSync = null;
+                    }
+                }
+                try {
+                    mPermissionProvider.onPermissionStateChanged();
+                } catch (Exception e) {
+                    // Handle executor routing exceptions to nowhere
+                    Thread.getDefaultUncaughtExceptionHandler()
+                            .uncaughtException(Thread.currentThread(), e);
+                }
+            }, delayMs, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -16052,15 +16064,11 @@ public class AudioService extends IAudioService.Stub
     /** @see AudioManager#permissionUpdateBarrier() */
     public void permissionUpdateBarrier() {
         mCacheWatcher.doCheck();
-        List<Future> snapshot;
-        synchronized (mScheduledPermissionTasks) {
-            snapshot = List.copyOf(mScheduledPermissionTasks);
-        }
-        for (var x : snapshot) {
+        if (mAudioServerLifecycleExecutor instanceof ScheduledExecutorService exec) {
+            schedulePermissionSync(exec, 0);
             try {
-                x.get();
-            } catch (CancellationException e) {
-                // Task completed
+                // There is only one thread: when this is done, the update is, too
+                exec.submit(() -> {}).get();
             } catch (InterruptedException | ExecutionException e) {
                 Log.wtf(TAG, "Exception which should never occur", e);
             }
