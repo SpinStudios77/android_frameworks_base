@@ -2655,6 +2655,9 @@ public class ComputerEngine implements Computer {
         }
         int appId = UserHandle.getAppId(callingUid);
         final SettingBase callingPs = mSettings.getSettingBase(appId);
+        if (RomIdentity.isCoreAppHiddenFrom(ps, callingPs)) {
+            return true;
+        }
         return mAppsFilter.shouldFilterApplication(this, callingUid, callingPs, ps, userId);
     }
 

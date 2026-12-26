@@ -2975,6 +2975,9 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
         final FeatureInfo feat = mAvailableFeatures.get(name);
         if (feat == null) {
             return false;
+        } else if (RomIdentity.isRomFeature(name)
+                && RomIdentity.isOrdinaryUid(snapshotComputer(), Binder.getCallingUid())) {
+            return false;
         } else {
             return feat.version >= version;
         }
@@ -5486,6 +5489,9 @@ public class PackageManagerService implements PackageSender, TestUtilityService 
             ArrayList<FeatureInfo> res;
             res = new ArrayList<>(mAvailableFeatures.size() + 1);
             res.addAll(mAvailableFeatures.values());
+            if (RomIdentity.isOrdinaryUid(snapshotComputer(), Binder.getCallingUid())) {
+                res.removeIf(feature -> RomIdentity.isRomFeature(feature.name));
+            }
             final FeatureInfo fi = new FeatureInfo();
             fi.reqGlEsVersion = SystemProperties.getInt("ro.opengles.version",
                     FeatureInfo.GL_ES_VERSION_UNDEFINED);

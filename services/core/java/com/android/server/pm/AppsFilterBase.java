@@ -512,7 +512,8 @@ public abstract class AppsFilterBase implements AppsFilterSnapshot {
                 if (DEBUG_TRACING) {
                     Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "mForceQueryable");
                 }
-                if (isForceQueryable(targetAppId)) {
+                if (isForceQueryable(targetAppId)
+                        && !RomIdentity.isHiddenFrom(targetPkgSetting, callingSetting)) {
                     if (DEBUG_LOGGING) {
                         log(callingSetting, targetPkgSetting, "force queryable");
                     }
