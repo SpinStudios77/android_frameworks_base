@@ -40,6 +40,12 @@ public class PowerStatsScheduler {
     private static final long MINUTE_IN_MILLIS = TimeUnit.MINUTES.toMillis(1);
     private static final long HOUR_IN_MILLIS = TimeUnit.HOURS.toMillis(1);
 
+    /**
+     * How long after the boot the stats of the hours before are aggregated. It takes long, and
+     * many apps start by themselves in the first minutes.
+     */
+    private static final long FIRST_AGGREGATION_DELAY_MILLIS = 10 * MINUTE_IN_MILLIS;
+
     private final AlarmScheduler mAlarmScheduler;
     @DurationMillisLong
     private final long mAggregatedPowerStatsSpanDuration;
@@ -89,7 +95,7 @@ public class PowerStatsScheduler {
      * Kicks off the scheduling of power stats aggregation spans.
      */
     public void start() {
-        schedulePowerStatsAggregation();
+        mHandler.postDelayed(this::schedulePowerStatsAggregation, FIRST_AGGREGATION_DELAY_MILLIS);
         scheduleNextPowerStatsAggregation();
     }
 
