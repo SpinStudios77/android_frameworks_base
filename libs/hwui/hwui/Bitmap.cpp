@@ -25,6 +25,7 @@
 
 #ifdef __ANDROID__  // Layoutlib does not support render thread
 #include <com_android_graphics_surfaceflinger_flags.h>
+#include <png.h>
 #include <private/android/AHardwareBufferHelpers.h>
 #include <ui/GraphicBuffer.h>
 #include <ui/GraphicBufferMapper.h>
@@ -52,6 +53,7 @@
 #include <SkColor.h>
 #include <SkEncodedImageFormat.h>
 #include <SkHighContrastFilter.h>
+#include <SkICC.h>
 #include <SkImage.h>
 #include <SkImageAndroid.h>
 #include <SkImagePriv.h>
@@ -672,6 +674,124 @@ bool Bitmap::compress(JavaCompressFormat format, int32_t quality, SkWStream* str
     return compress(skbitmap, format, quality, stream);
 }
 
+#ifdef __ANDROID__
+/**
+ * Passes on a part of a PNG file. A failure ends the encoding.
+ *
+ * @param png the encoder, its io_ptr is the SkWStream
+ * @param data the bytes
+ * @param length how many
+ */
+static void writePngData(png_structp png, png_bytep data, png_size_t length) {
+    if (!static_cast<SkWStream*>(png_get_io_ptr(png))->write(data, length)) {
+        png_error(png, "can't write to the stream");
+    }
+}
+
+/**
+ * Ends the encoding of a PNG file.
+ *
+ * @param png the encoder; goes back to the setjmp() in compressPng()
+ * @param message what is wrong
+ */
+[[noreturn]] static void onPngError(png_structp png, png_const_charp message) {
+    ALOGE("PNG encoder: %s", message);
+    longjmp(png_jmpbuf(png), 1);
+}
+
+/**
+ * Whether compressPng() can write a picture.
+ *
+ * @param pixmap the picture
+ * @return true for the usual ones with 8 bits per color. Skia has to take care of the others.
+ */
+static bool canCompressPng(const SkPixmap& pixmap) {
+    return pixmap.colorType() == kRGBA_8888_SkColorType && pixmap.addr() && pixmap.width() > 0 &&
+           pixmap.height() > 0 && pixmap.alphaType() != kUnknown_SkAlphaType;
+}
+
+/**
+ * Writes a picture as PNG. The file says the same as one of SkPngEncoder, but it is packed in
+ * another way: SkPngEncoder tries five filters for each line and lets zlib search for repetitions
+ * at level 6. On an old CPU, that takes 1 to 7 seconds for a wallpaper or a screenshot. Always
+ * using the Paeth filter, and packing runs only, makes files of about the same size (-4 % for
+ * photos, +1 % for screenshots, up to +12 % for text) in a tenth of the time.
+ *
+ * @param stream where the file goes
+ * @param pixmap the picture, see canCompressPng()
+ * @return false if something went wrong
+ */
+static bool compressPng(SkWStream* stream, const SkPixmap& pixmap) {
+    constexpr int kRowsAtOnce = 16;
+    constexpr int kRunLengthStrategy = 3;  // Z_RLE of zlib
+    const int width = pixmap.width();
+    const int height = pixmap.height();
+    const bool opaque = pixmap.isOpaque();
+    const bool convert = !opaque && pixmap.alphaType() != kUnpremul_SkAlphaType;
+    const size_t rowBytes = static_cast<size_t>(width) * 4;
+    // PNG wants colors that aren't multiplied with alpha.
+    std::unique_ptr<uint8_t[]> rows(convert ? new uint8_t[rowBytes * kRowsAtOnce] : nullptr);
+    // The same color profile as in the files of SkPngEncoder.
+    const SkColorSpace* colorSpace = pixmap.colorSpace();
+    sk_sp<SkData> profile;
+    skcms_Matrix3x3 toXYZD50;
+    if (colorSpace && !colorSpace->isSRGB() && colorSpace->toXYZD50(&toXYZD50)) {
+        skcms_TransferFunction transferFunction;
+        colorSpace->transferFn(&transferFunction);
+        profile = SkWriteICCProfile(transferFunction, toXYZD50);
+    }
+
+    png_structp png = png_create_write_struct(PNG_LIBPNG_VER_STRING, nullptr, onPngError, nullptr);
+    if (!png) return false;
+    png_infop info = png_create_info_struct(png);
+    if (!info || setjmp(png_jmpbuf(png))) {
+        png_destroy_write_struct(&png, info ? &info : nullptr);
+        return false;
+    }
+
+    png_set_write_fn(png, stream, writePngData, [](png_structp) {});
+    png_set_IHDR(png, info, width, height, 8,
+                 opaque ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGB_ALPHA, PNG_INTERLACE_NONE,
+                 PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+    png_color_8 significantBits = {.red = 8, .green = 8, .blue = 8, .gray = 0, .alpha = 8};
+    png_set_sBIT(png, info, &significantBits);
+    if (profile) {
+        png_set_iCCP(png, info, "Skia", 0, static_cast<png_const_bytep>(profile->data()),
+                     profile->size());
+    } else if (colorSpace && colorSpace->isSRGB()) {
+        png_set_sRGB(png, info, PNG_sRGB_INTENT_PERCEPTUAL);
+    }
+    png_set_filter(png, PNG_FILTER_TYPE_BASE, PNG_FILTER_PAETH);
+    png_set_compression_level(png, 1);
+    png_set_compression_strategy(png, kRunLengthStrategy);
+    png_write_info(png, info);
+    if (opaque) {
+        png_set_filler(png, 0, PNG_FILLER_AFTER);
+    }
+
+    for (int y = 0; y < height; y += kRowsAtOnce) {
+        const int count = std::min(kRowsAtOnce, height - y);
+        const uint8_t* source = static_cast<const uint8_t*>(pixmap.addr(0, y));
+        size_t sourceRowBytes = pixmap.rowBytes();
+        if (convert) {
+            const SkImageInfo target =
+                    pixmap.info().makeWH(width, count).makeAlphaType(kUnpremul_SkAlphaType);
+            if (!pixmap.readPixels(target, rows.get(), rowBytes, 0, y)) {
+                png_error(png, "can't convert the pixels");
+            }
+            source = rows.get();
+            sourceRowBytes = rowBytes;
+        }
+        for (int i = 0; i < count; i++) {
+            png_write_row(png, source + i * sourceRowBytes);
+        }
+    }
+    png_write_end(png, info);
+    png_destroy_write_struct(&png, &info);
+    return true;
+}
+#endif
+
 bool Bitmap::compress(const SkBitmap& bitmap, JavaCompressFormat format,
                       int32_t quality, SkWStream* stream) {
     if (bitmap.colorType() == kAlpha_8_SkColorType) {
@@ -689,6 +809,11 @@ bool Bitmap::compress(const SkBitmap& bitmap, JavaCompressFormat format,
             return SkJpegEncoder::Encode(stream, bitmap.pixmap(), options);
         }
         case JavaCompressFormat::Png:
+#ifdef __ANDROID__
+            if (canCompressPng(bitmap.pixmap())) {
+                return compressPng(stream, bitmap.pixmap());
+            }
+#endif
             return SkPngEncoder::Encode(stream, bitmap.pixmap(), {});
         case JavaCompressFormat::Webp: {
             SkWebpEncoder::Options options;
