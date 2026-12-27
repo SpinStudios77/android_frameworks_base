@@ -5616,7 +5616,8 @@ public final class ProcessList implements ProcessStateController.ProcessLruUpdat
     }
 
     /**
-     * Kill the given app if it's in cached idle and background restricted mode.
+     * Kill the given app if it's in cached idle and background restricted mode, unless it is
+     * frozen.
      *
      * @return A future timestamp when the app should be killed at, or a 0 if it shouldn't
      * be killed or it has been killed.
@@ -5629,6 +5630,11 @@ public final class ProcessList implements ProcessStateController.ProcessLruUpdat
                 || app.isKilled() || app.getThread() == null || uidRec == null || !uidRec.isIdle()
                 || !app.isCached() || !app.isBackgroundRestricted()
                 || lastCachedTime == 0) {
+            return 0;
+        }
+        if (app.mOptRecord.isFrozen()) {
+            // It can't do anything in the background, which is all that the restriction is for.
+            // Killing it would only cost the user a cold start and the state of the app.
             return 0;
         }
         final long future = lastCachedTime
