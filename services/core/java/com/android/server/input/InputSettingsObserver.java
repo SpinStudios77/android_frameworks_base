@@ -169,7 +169,11 @@ class InputSettingsObserver extends ContentObserver {
 
     @Override
     public void onChange(boolean selfChange, Uri uri) {
-        mObservers.get(uri).accept("setting changed");
+        // When a setting is deleted, the address can be the one of the whole table
+        final Consumer<String> observer = mObservers.get(uri);
+        if (observer != null) {
+            observer.accept("setting changed");
+        }
     }
 
     private boolean getBoolean(String settingName, boolean defaultValue) {

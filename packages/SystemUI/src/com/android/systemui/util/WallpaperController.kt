@@ -19,6 +19,7 @@ package com.android.systemui.util
 import android.app.WallpaperManager
 import android.util.Log
 import android.view.View
+import androidx.core.view.doOnAttach
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.util.settings.SecureSettings
 import com.android.systemui.wallpapers.data.repository.WallpaperRepository
@@ -48,6 +49,8 @@ constructor(
         set(value) {
             field = value
             wallpaperRepository.rootView = value
+            // After a start, the home screen isn't there yet to ask for the right size
+            value?.doOnAttach { setNotificationShadeZoom(0f) }
         }
 
     private var notificationShadeZoomOut: Float = 0f
@@ -59,11 +62,12 @@ constructor(
     /**
      * Zooms the wallpaper out while the notification shade opens.
      *
-     * @param zoomOut zoom amount from 0 (none) to 1 (full); forced to 0 while the launcher's
-     *   "Wallpaper motion" switch is off.
+     * @param zoomOut zoom amount from 0 (none) to 1 (full); always 1 while the launcher's
+     *   "Wallpaper motion" switch is off. 0 is the enlarged wallpaper that it normally zooms out
+     *   from, 1 its real size, as the launcher asks for then.
      */
     fun setNotificationShadeZoom(zoomOut: Float) {
-        notificationShadeZoomOut = if (isWallpaperMotionEnabled()) zoomOut else 0f
+        notificationShadeZoomOut = if (isWallpaperMotionEnabled()) zoomOut else 1f
         updateZoom()
     }
 
