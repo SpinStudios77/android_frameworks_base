@@ -17,14 +17,19 @@
 package com.android.keyguard
 
 import android.content.Context
+import android.os.UserHandle
 import com.android.systemui.bouncer.shared.constants.PinBouncerConstants
+import com.android.systemui.res.R
+import lineageos.providers.LineageSettings
 import kotlin.random.Random
 
 class PinShapeAdapter {
+    private val context: Context
     var shapes: MutableList<Int> = ArrayList()
     val random = Random(System.currentTimeMillis())
 
     constructor(context: Context) {
+        this.context = context
         val availableShapes = context.resources.obtainTypedArray(PinBouncerConstants.pinShapes)
 
         for (i in 0 until availableShapes.length()) {
@@ -36,7 +41,22 @@ class PinShapeAdapter {
         availableShapes.recycle()
     }
 
+    /**
+     * The picture for a digit that was entered.
+     *
+     * @param pos position of the digit
+     * @return a round dot if the user wants that, otherwise one of the shapes
+     */
     fun getShape(pos: Int): Int {
-        return shapes[pos.mod(shapes.size)]
+        return if (useRoundDots()) R.drawable.pin_dot_round_avd else shapes[pos.mod(shapes.size)]
     }
+
+    /** @return whether the current user has chosen round dots in the settings of the screen lock */
+    private fun useRoundDots(): Boolean =
+        LineageSettings.System.getIntForUser(
+            context.contentResolver,
+            LineageSettings.System.LOCKSCREEN_PIN_ROUND_DOTS,
+            0,
+            UserHandle.USER_CURRENT,
+        ) == 1
 }
