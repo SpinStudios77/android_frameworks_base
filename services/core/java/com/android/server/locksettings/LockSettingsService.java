@@ -1878,8 +1878,6 @@ public class LockSettingsService extends ILockSettings.Stub {
         return profiles;
     }
 
-    // This method should be called by LockPatternUtil only, all internal methods in this class
-    // should call setLockCredentialInternal.
     /**
      * Switches screenshots of protected apps off when the screen lock is removed or set up. They
      * may only be on if the user has confirmed that with the present screen lock.
@@ -1894,6 +1892,8 @@ public class LockSettingsService extends ILockSettings.Stub {
                 LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS_ASK, 0, userId);
     }
 
+    // This method should be called by LockPatternUtil only, all internal methods in this class
+    // should call setLockCredentialInternal.
     @Override
     public boolean setLockCredential(LockscreenCredential credential,
             LockscreenCredential savedCredential, int userId) {
