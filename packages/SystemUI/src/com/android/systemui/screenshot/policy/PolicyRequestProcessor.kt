@@ -19,7 +19,6 @@ package com.android.systemui.screenshot.policy
 import android.app.ActivityTaskManager.RootTaskInfo
 import android.app.WindowConfiguration
 import android.content.ComponentName
-import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Process.myUserHandle
 import android.os.UserHandle
@@ -31,6 +30,7 @@ import com.android.systemui.dagger.qualifiers.Background
 import com.android.systemui.screenshot.ImageCapture
 import com.android.systemui.screenshot.ScreenshotData
 import com.android.systemui.screenshot.ScreenshotRequestProcessor
+import com.android.systemui.screenshot.UserCapture
 import com.android.systemui.screenshot.data.model.DisplayContentModel
 import com.android.systemui.screenshot.data.repository.DisplayContentRepository
 import com.android.systemui.screenshot.policy.CapturePolicy.PolicyResult.Matched
@@ -116,10 +116,12 @@ class PolicyRequestProcessor(
                 val screenshot =
                     captureDisplay(type.displayId) ?: error("Failed to capture screenshot")
                 return original.copy(
-                    bitmap = screenshot,
+                    bitmap = screenshot.bitmap,
+                    protectedBitmap = screenshot.protectedBitmap,
                     userHandle = params.owner,
                     topComponent = params.contentTask.component,
-                    originalScreenBounds = Rect(0, 0, screenshot.width, screenshot.height),
+                    originalScreenBounds =
+                        Rect(0, 0, screenshot.bitmap.width, screenshot.bitmap.height),
                     taskId = params.contentTask.taskId,
                 )
             }
@@ -203,10 +205,11 @@ class PolicyRequestProcessor(
         val screenshot = captureDisplay(displayId) ?: error("Failed to capture screenshot")
         return original.copy(
             type = TAKE_SCREENSHOT_FULLSCREEN,
-            bitmap = screenshot,
+            bitmap = screenshot.bitmap,
+            protectedBitmap = screenshot.protectedBitmap,
             userHandle = owner,
             topComponent = componentName,
-            originalScreenBounds = Rect(0, 0, screenshot.width, screenshot.height),
+            originalScreenBounds = Rect(0, 0, screenshot.bitmap.width, screenshot.bitmap.height),
             taskId = taskId ?: -1,
         )
     }
@@ -222,7 +225,7 @@ class PolicyRequestProcessor(
     }
 
     /** TODO: Move to ImageCapture (existing function is non-suspending) */
-    private suspend fun captureDisplay(displayId: Int): Bitmap? {
-        return withContext(background) { capture.captureDisplay(displayId) }
+    private suspend fun captureDisplay(displayId: Int): UserCapture? {
+        return withContext(background) { capture.captureForUser(displayId) }
     }
 }

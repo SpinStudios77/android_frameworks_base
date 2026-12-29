@@ -18,9 +18,28 @@ package com.android.systemui.screenshot
 import android.graphics.Bitmap
 import android.graphics.Rect
 
+/**
+ * The picture for a screenshot that the user takes.
+ *
+ * @property bitmap the picture, windows that forbid screenshots are black unless the user wants to
+ *   see them without a question
+ * @property protectedBitmap the same with these windows visible. It may only be used after
+ *   [ProtectedScreenshots.confirm]. Null if there is nothing to ask for.
+ */
+class UserCapture(val bitmap: Bitmap, val protectedBitmap: Bitmap? = null)
+
 interface ImageCapture {
 
     fun captureDisplay(displayId: Int, crop: Rect? = null): Bitmap?
+
+    /**
+     * Takes the picture for a screenshot of the user.
+     *
+     * @param displayId which display
+     * @return the picture, null if that failed
+     */
+    fun captureForUser(displayId: Int): UserCapture? =
+        captureDisplay(displayId)?.let { UserCapture(it) }
 
     suspend fun captureTask(taskId: Int): Bitmap?
 }

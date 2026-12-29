@@ -75,6 +75,7 @@ import android.app.admin.PasswordMetrics;
 import android.app.trust.IStrongAuthTracker;
 import android.app.trust.TrustManager;
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -160,6 +161,8 @@ import com.android.server.utils.Slogf;
 import com.android.server.wm.WindowManagerInternal;
 
 import libcore.util.HexEncoding;
+
+import lineageos.providers.LineageSettings;
 
 import java.io.FileDescriptor;
 import java.io.FileNotFoundException;
@@ -1877,6 +1880,20 @@ public class LockSettingsService extends ILockSettings.Stub {
 
     // This method should be called by LockPatternUtil only, all internal methods in this class
     // should call setLockCredentialInternal.
+    /**
+     * Switches screenshots of protected apps off when the screen lock is removed or set up. They
+     * may only be on if the user has confirmed that with the present screen lock.
+     *
+     * @param userId whose screen lock has changed
+     */
+    private void resetProtectedScreenshots(int userId) {
+        final ContentResolver resolver = mContext.getContentResolver();
+        LineageSettings.Secure.putIntForUser(resolver,
+                LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS, 0, userId);
+        LineageSettings.Secure.putIntForUser(resolver,
+                LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS_ASK, 0, userId);
+    }
+
     @Override
     public boolean setLockCredential(LockscreenCredential credential,
             LockscreenCredential savedCredential, int userId) {
@@ -1900,6 +1917,8 @@ public class LockSettingsService extends ILockSettings.Stub {
         final long identity = Binder.clearCallingIdentity();
         try {
             credential.validateBasicRequirements();
+            // Now, because both may be wiped later
+            final boolean addedOrRemoved = credential.isNone() || savedCredential.isNone();
 
             enforceFrpNotActive();
             // When changing credential for profiles with unified challenge, some callers
@@ -1936,6 +1955,9 @@ public class LockSettingsService extends ILockSettings.Stub {
             }
             notifySeparateProfileChallengeChanged(userId);
             onPostPasswordChanged(credential, userId);
+            if (addedOrRemoved) {
+                resetProtectedScreenshots(userId);
+            }
             return true;
         } finally {
             Binder.restoreCallingIdentity(identity);

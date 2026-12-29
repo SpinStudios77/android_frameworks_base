@@ -17,10 +17,8 @@
 package com.android.systemui.screenshot
 
 import android.app.IActivityTaskManager
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
-import android.os.UserHandle
 import android.view.IWindowManager
 import android.window.ScreenCapture.ScreenCaptureParams
 import android.window.ScreenCaptureInternal
@@ -29,7 +27,6 @@ import android.window.TaskSnapshotManager
 import com.android.systemui.dagger.SysUISingleton
 import com.android.systemui.dagger.qualifiers.Background
 import javax.inject.Inject
-import lineageos.providers.LineageSettings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
@@ -39,38 +36,48 @@ private const val TAG = "ImageCaptureImpl"
 open class ImageCaptureImpl
 @Inject
 constructor(
-    private val context: Context,
+    private val protectedScreenshots: ProtectedScreenshots,
     private val windowManager: IWindowManager,
     private val atmService: IActivityTaskManager,
     @Background private val bgContext: CoroutineDispatcher,
 ) : ImageCapture {
 
-    override fun captureDisplay(displayId: Int, crop: Rect?): Bitmap? {
-        val captureArgs =
-            CaptureArgs.Builder()
-                .setSourceCrop(crop)
-                .setSecureContentPolicy(
-                    if (showSecureWindows()) ScreenCaptureParams.SECURE_CONTENT_POLICY_CAPTURE
-                    else ScreenCaptureParams.SECURE_CONTENT_POLICY_REDACT
-                )
-                .build()
-        val syncScreenCapture = ScreenCaptureInternal.createSyncCaptureListener()
-        windowManager.captureDisplay(displayId, captureArgs, syncScreenCapture)
-        val buffer = syncScreenCapture.getBuffer()
-        return buffer?.asBitmap()
+    override fun captureDisplay(displayId: Int, crop: Rect?): Bitmap? =
+        capture(displayId, crop, protectedScreenshots.mode() == ProtectedScreenshots.Mode.SHOW)
+            ?.asBitmap()
+
+    override fun captureForUser(displayId: Int): UserCapture? {
+        val mode = protectedScreenshots.mode()
+        val buffer =
+            capture(displayId, null, mode != ProtectedScreenshots.Mode.HIDE) ?: return null
+        val picture = buffer.asBitmap() ?: return null
+        if (mode != ProtectedScreenshots.Mode.ASK || !buffer.containsSecureLayers()) {
+            return UserCapture(picture)
+        }
+        val redacted = capture(displayId, null, false)?.asBitmap() ?: return null
+        return UserCapture(redacted, picture)
     }
 
     /**
-     * @return whether the current user wants to see windows with FLAG_SECURE in their own
-     *   screenshots. DRM-protected videos stay black.
+     * @param displayId which display
+     * @param crop part of the display, null for all of it
+     * @param showProtected whether windows with FLAG_SECURE are visible. DRM-protected videos stay
+     *   black in any case.
+     * @return the picture, null if that failed
      */
-    private fun showSecureWindows(): Boolean =
-        LineageSettings.Secure.getIntForUser(
-            context.contentResolver,
-            LineageSettings.Secure.SCREENSHOT_SECURE_WINDOWS,
-            0,
-            UserHandle.USER_CURRENT,
-        ) == 1
+    private fun capture(displayId: Int, crop: Rect?, showProtected: Boolean) =
+        ScreenCaptureInternal.createSyncCaptureListener().let { listener ->
+            val captureArgs =
+                CaptureArgs.Builder()
+                    .setSourceCrop(crop)
+                    .setSecureContentPolicy(
+                        if (showProtected) ScreenCaptureParams.SECURE_CONTENT_POLICY_CAPTURE
+                        else ScreenCaptureParams.SECURE_CONTENT_POLICY_REDACT
+                    )
+                    .build()
+            windowManager.captureDisplay(displayId, captureArgs, listener)
+            listener.getBuffer()
+        }
 
     override suspend fun captureTask(taskId: Int): Bitmap? {
         val snapshot =

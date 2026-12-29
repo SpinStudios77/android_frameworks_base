@@ -25,6 +25,8 @@ data class ScreenshotData(
     val originalInsets: Insets,
     var bitmap: Bitmap?,
     val displayId: Int,
+    /** See [UserCapture.protectedBitmap] */
+    val protectedBitmap: Bitmap? = null,
 ) {
     val packageNameString
         get() = topComponent?.packageName ?: ""

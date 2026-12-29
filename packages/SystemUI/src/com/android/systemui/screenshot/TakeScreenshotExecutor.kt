@@ -91,6 +91,7 @@ constructor(
     private val screenshotNotificationControllerFactory: ScreenshotNotificationsController.Factory,
     private val headlessScreenshotHandler: HeadlessScreenshotHandler,
     private val screenshotProxy: ScreenshotProxy,
+    private val protectedScreenshots: ProtectedScreenshots,
     @Background private val backgroundDispatcher: CoroutineDispatcher,
 ) : TakeScreenshotExecutor {
     private val displays = displayRepository.displays
@@ -108,6 +109,12 @@ constructor(
         onSaved: (Uri?) -> Unit,
         requestCallback: RequestCallback,
     ) {
+        if (protectedScreenshots.isAsking) {
+            // Would be a picture of the question. Its answer finishes the connection of both.
+            Log.i(TAG, "Still asking for the screen lock, no new screenshot")
+            onSaved(null)
+            return
+        }
         if (SCREENSHOT_MULTIDISPLAY_FOCUS_CHANGE.isTrue) {
             val display = getDisplayToScreenshot(screenshotRequest)
             val screenshotHandler = getScreenshotController(display)
@@ -156,7 +163,7 @@ constructor(
     ) {
         // Let's wait before logging "screenshot requested", as we should log the processed
         // ScreenshotData.
-        val screenshotData =
+        val processedData =
             runCatching { screenshotRequestProcessor.process(rawScreenshotData) }
                 .onFailure {
                     Log.e(TAG, "Failed to process screenshot request!", it)
@@ -164,6 +171,11 @@ constructor(
                     onFailedScreenshotRequest(rawScreenshotData, callback)
                 }
                 .getOrNull() ?: return
+        val screenshotData = confirmProtected(processedData, onSaved)
+        if (screenshotData == null) {
+            callback.onFinish()
+            return
+        }
 
         logScreenshotRequested(screenshotData)
         Log.d(TAG, "Screenshot request: $screenshotData")
@@ -174,6 +186,29 @@ constructor(
             onFailedScreenshotRequest(screenshotData, callback)
             return // After a failure log, nothing else should run.
         }
+    }
+
+    /**
+     * Asks for the screen lock if the screenshot shows an app that forbids it and the user wants to
+     * be asked. Until then the picture is only in memory.
+     *
+     * @param data the screenshot, with this app black
+     * @param onSaved gets an early "nothing saved yet": without any answer, ScreenshotHelper gives
+     *   up after ten seconds
+     * @return the screenshot to go on with, null if the user has not entered the screen lock
+     */
+    private suspend fun confirmProtected(
+        data: ScreenshotData,
+        onSaved: (Uri?) -> Unit,
+    ): ScreenshotData? {
+        val picture = data.protectedBitmap ?: return data
+        if (data.displayId != Display.DEFAULT_DISPLAY) return data.copy(protectedBitmap = null)
+        onSaved(null)
+        if (protectedScreenshots.confirm()) {
+            return data.copy(bitmap = picture, protectedBitmap = null)
+        }
+        picture.recycle()
+        return null
     }
 
     /**
@@ -253,6 +288,7 @@ constructor(
      * Destroys the executor. Afterwards, this class is not expected to work as intended anymore.
      */
     override fun onDestroy() {
+        protectedScreenshots.cancel()
         screenshotController?.onDestroy()
         screenshotController = null
     }

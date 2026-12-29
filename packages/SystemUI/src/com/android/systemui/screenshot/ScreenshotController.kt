@@ -179,7 +179,7 @@ internal constructor(
         scrollCaptureExecutor.longScreenshotHolder.foregroundAppName = packageLabel
 
         if (screenshot.type == TAKE_SCREENSHOT_SELECTED_REGION) {
-            startPartialScreenshotActivity(Process.myUserHandle())
+            startPartialScreenshotActivity(Process.myUserHandle(), screenshot.bitmap)
             finisher.accept(null)
             return
         }
@@ -415,9 +415,12 @@ internal constructor(
         }
     }
 
-    private fun startPartialScreenshotActivity(owner: UserHandle) {
+    private fun startPartialScreenshotActivity(owner: UserHandle, picture: Bitmap?) {
         scrollCaptureExecutor.executeBatchScrollCapture(
-            BitmapScreenshot(context, imageCapture.captureDisplay(display.displayId, null)),
+            BitmapScreenshot(
+                context,
+                picture ?: imageCapture.captureDisplay(display.displayId, null),
+            ),
             {
                 val intent = actionIntentCreator.createLongScreenshotIntent(owner)
                 context.startActivity(intent)

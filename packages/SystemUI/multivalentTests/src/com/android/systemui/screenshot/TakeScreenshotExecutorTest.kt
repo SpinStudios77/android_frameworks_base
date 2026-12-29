@@ -81,6 +81,7 @@ class TakeScreenshotExecutorTest : SysuiTestCase() {
             notificationControllerFactory,
             headlessHandler,
             screenshotProxy,
+            mock<ProtectedScreenshots>(),
             dispatcher,
         )
 
