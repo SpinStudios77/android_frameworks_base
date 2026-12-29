@@ -262,16 +262,22 @@ class AnrController {
     }
 
     /**
-     * If we reported an unresponsive apps to AMS, notify AMS that the app is now responsive if a
-     * window belonging to the app gets focused.
+     * If we reported an unresponsive apps to AMS, notify AMS that nobody waits for the app any more
+     * as soon as the window of an activity gets focused.
      * <p>
+     * The input system waited for the app because no window had the focus. That is over with any
+     * activity: with the one it waited for, with the next one of the app if the first was only a
+     * start screen, and with the one of another app if the user has left. Looking for the first one
+     * only, the ANR dialog came back after every "Wait" in the other two cases, forever. Windows
+     * without an activity don't count, the dialog itself is one.
+     *
      * @param newFocus new focused window
      */
     void onFocusChanged(WindowState newFocus) {
         ActivityRecord unresponsiveApp;
         synchronized (mService.mGlobalLock) {
             unresponsiveApp = mUnresponsiveAppByDisplay.get(newFocus.getDisplayId());
-            if (unresponsiveApp == null || unresponsiveApp != newFocus.mActivityRecord) {
+            if (unresponsiveApp == null || newFocus.mActivityRecord == null) {
                 return;
             }
         }
