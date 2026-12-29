@@ -1725,6 +1725,9 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
         // Resume snapshot persist thread after snapshot controller analysis this transition.
         mController.updateAnimatingState();
 
+        for (int i = 0; i < mTargetDisplays.size(); ++i) {
+            mTargetDisplays.get(i).mWallpaperController.onTransitionFinished();
+        }
         invokeTransitionEndedListeners();
     }
 

@@ -1080,4 +1080,19 @@ class WallpaperController {
             isWallpaperTargetForLetterbox = false;
         }
     }
+
+    /**
+     * Makes sure that the wallpapers have the right scale once the last transition is over, see
+     * {@link WindowState#sendScaleAgain}.
+     */
+    void onTransitionFinished() {
+        if (mDisplayContent.mTransitionController.inTransition()) {
+            return; // the end of that one comes here, too
+        }
+        for (int i = mWallpaperTokens.size() - 1; i >= 0; i--) {
+            mWallpaperTokens.get(i).forAllWindows(WindowState::sendScaleAgain,
+                    false /* traverseTopToBottom */);
+        }
+        mService.scheduleAnimationLocked();
+    }
 }

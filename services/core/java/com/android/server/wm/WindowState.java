@@ -5240,6 +5240,17 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
         }
     }
 
+    /**
+     * Sends the scale again that this window should have. A scale in the start transaction of a
+     * transition can arrive after a newer one that was sent directly: after leaving a game in
+     * landscape, the wallpaper stayed enlarged on the home screen until its next change.
+     */
+    void sendScaleAgain() {
+        if (mSurfaceControl != null && mSurfaceControl.isValid()) {
+            getPendingTransaction().setMatrix(mSurfaceControl, mLastHScale, 0, 0, mLastVScale);
+        }
+    }
+
     private void updateScaleIfNeeded() {
         float globalScale = mGlobalScale;
         final WindowState parent = getParentWindow();
