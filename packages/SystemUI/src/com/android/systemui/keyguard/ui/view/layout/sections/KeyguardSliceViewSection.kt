@@ -102,7 +102,6 @@ constructor(
         if (smartspaceController.isEnabled) return
 
         val sliceViewId = R.id.keyguard_slice_view
-        val faceIconId = R.id.face_icon_view
         val smallClockId = ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL
 
         constraintSet.apply {
@@ -126,23 +125,13 @@ constructor(
             )
             constrainHeight(sliceViewId, ConstraintSet.WRAP_CONTENT)
 
-            val isSmallClockVisible = constraintSet.getVisibility(smallClockId) == ConstraintSet.VISIBLE
-
-            if (isSmallClockVisible) {
-                connect(
-                    sliceViewId,
-                    ConstraintSet.TOP,
-                    smallClockId,
-                    ConstraintSet.BOTTOM,
-                )
-            } else {
-                connect(
-                    sliceViewId,
-                    ConstraintSet.TOP,
-                    faceIconId,
-                    ConstraintSet.BOTTOM,
-                )
-            }
+            // With the large clock, the small one is gone and has no height: the date takes its place.
+            connect(
+                sliceViewId,
+                ConstraintSet.TOP,
+                smallClockId,
+                ConstraintSet.BOTTOM,
+            )
 
             createBarrier(
                 R.id.smart_space_barrier_bottom,

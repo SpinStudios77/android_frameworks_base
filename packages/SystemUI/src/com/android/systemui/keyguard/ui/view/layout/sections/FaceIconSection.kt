@@ -14,6 +14,8 @@ import com.android.systemui.keyguard.shared.model.KeyguardSection
 import com.android.systemui.keyguard.ui.viewmodel.DreamingToLockscreenTransitionViewModel
 import com.android.systemui.lifecycle.repeatWhenAttached
 import com.android.systemui.plugins.statusbar.StatusBarStateController
+import com.android.systemui.customization.clocks.R as clocksR
+import com.android.systemui.plugins.keyguard.ui.clocks.ClockViewIds
 import com.android.systemui.res.R
 import com.android.systemui.statusbar.phone.KeyguardBypassController
 import com.android.systemui.statusbar.policy.ConfigurationController
@@ -76,16 +78,22 @@ constructor(
         }
     }
 
+    /**
+     * Puts the icon at the end of the screen, as far from the edge as the date is from the other one, and at the height of the small clock, which is also where the
+     * date is with the large clock. Clock and date don't depend on it.
+     *
+     * @param constraintSet the layout of the lock screen
+     */
     override fun applyConstraints(constraintSet: ConstraintSet) {
         val faceIconId = R.id.face_icon_view
-        val statusBarHeight = resources.getDimensionPixelSize(
-            com.android.internal.R.dimen.status_bar_height
-        )
+        val margin = resources.getDimensionPixelSize(clocksR.dimen.clock_padding_start) +
+            resources.getDimensionPixelSize(clocksR.dimen.status_view_margin_horizontal) -
+            resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_padding)
 
         constraintSet.apply {
-            connect(faceIconId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, statusBarHeight)
-            connect(faceIconId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START)
-            connect(faceIconId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END)
+            clear(faceIconId, ConstraintSet.START)
+            connect(faceIconId, ConstraintSet.TOP, ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL, ConstraintSet.TOP)
+            connect(faceIconId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, margin)
 
             constrainWidth(faceIconId, resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_width))
             constrainHeight(faceIconId, resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_height))
