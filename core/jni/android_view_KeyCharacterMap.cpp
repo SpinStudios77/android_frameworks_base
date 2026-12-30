@@ -48,7 +48,7 @@ static struct {
 
 class NativeKeyCharacterMap {
 public:
-    NativeKeyCharacterMap(DeviceId deviceId, std::unique_ptr<KeyCharacterMap> map)
+    NativeKeyCharacterMap(DeviceId deviceId, std::shared_ptr<const KeyCharacterMap> map)
           : mDeviceId(deviceId), mMap(std::move(map)) {}
 
     ~NativeKeyCharacterMap() {
@@ -58,17 +58,17 @@ public:
         return mDeviceId;
     }
 
-    inline const std::unique_ptr<KeyCharacterMap>& getMap() const {
+    inline const std::shared_ptr<const KeyCharacterMap>& getMap() const {
         return mMap;
     }
 
 private:
     DeviceId mDeviceId;
-    std::unique_ptr<KeyCharacterMap> mMap;
+    std::shared_ptr<const KeyCharacterMap> mMap;
 };
 
 jobject android_view_KeyCharacterMap_create(JNIEnv* env, DeviceId deviceId,
-                                            std::unique_ptr<KeyCharacterMap> kcm) {
+                                            std::shared_ptr<const KeyCharacterMap> kcm) {
     NativeKeyCharacterMap* nativeMap = new NativeKeyCharacterMap(deviceId, std::move(kcm));
     if (!nativeMap) {
         return nullptr;
@@ -232,11 +232,11 @@ static jobjectArray nativeGetEvents(JNIEnv *env, jobject clazz, jlong ptr,
 }
 
 static jboolean nativeEquals(JNIEnv* env, jobject clazz, jlong ptr1, jlong ptr2) {
-    const std::unique_ptr<KeyCharacterMap>& map1 =
+    const std::shared_ptr<const KeyCharacterMap>& map1 =
             (reinterpret_cast<NativeKeyCharacterMap*>(ptr1))->getMap();
-    const std::unique_ptr<KeyCharacterMap>& map2 =
+    const std::shared_ptr<const KeyCharacterMap>& map2 =
             (reinterpret_cast<NativeKeyCharacterMap*>(ptr2))->getMap();
-    if (map1 == nullptr || map2 == nullptr) {
+    if (map1 == map2 || map1 == nullptr || map2 == nullptr) {
         return map1 == map2;
     }
     return static_cast<jboolean>(*map1 == *map2);

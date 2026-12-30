@@ -24,9 +24,9 @@
 
 namespace android {
 
-/* Creates a KeyCharacterMap object from the given information. */
+/* Creates a KeyCharacterMap object from the given information. The map isn't copied, so nobody may change it any more. */
 extern jobject android_view_KeyCharacterMap_create(JNIEnv* env, DeviceId deviceId,
-                                                   std::unique_ptr<KeyCharacterMap> kcm);
+                                                   std::shared_ptr<const KeyCharacterMap> kcm);
 
 } // namespace android
 

@@ -60,14 +60,9 @@ jobject android_view_InputDevice_create(JNIEnv* env, const InputDeviceInfo& devi
                                                                   ? layoutInfo->layoutType.c_str()
                                                                   : NULL));
 
-    const KeyCharacterMap* map = deviceInfo.getKeyCharacterMap();
-    std::unique_ptr<KeyCharacterMap> mapCopy;
-    if (map != nullptr) {
-        mapCopy = std::make_unique<KeyCharacterMap>(*map);
-    }
     ScopedLocalRef<jobject> kcmObj(env,
                                    android_view_KeyCharacterMap_create(env, deviceInfo.getId(),
-                                                                       std::move(mapCopy)));
+                                                                       deviceInfo.getSharedKeyCharacterMap()));
     if (!kcmObj.get()) {
         return NULL;
     }
