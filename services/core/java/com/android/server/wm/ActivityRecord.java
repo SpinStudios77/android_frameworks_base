@@ -6595,6 +6595,7 @@ final class ActivityRecord extends WindowToken {
         if (task != null) {
             setTaskHasBeenVisible();
         }
+        mWmService.mAnrController.onWindowsDrawn(this);
         // Clear indicated launch root task because there's no trampoline activity to expect after
         // the windows are drawn.
         mLaunchRootTask = null;

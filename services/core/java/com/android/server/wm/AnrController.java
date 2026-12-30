@@ -286,6 +286,29 @@ class AnrController {
     }
 
     /**
+     * The same as {@link #onFocusChanged} while the ANR dialog is on the screen. The dialog has the
+     * focus then, so the app can't get it, and the dialog would stay until somebody touches it. But
+     * an app that has drawn a window works again.
+     * <p>
+     * Must be called with the {@link WindowManagerGlobalLock} held.
+     *
+     * @param activity the activity whose windows have been drawn
+     */
+    void onWindowsDrawn(ActivityRecord activity) {
+        final int displayId = activity.getDisplayId();
+        final ActivityRecord unresponsiveApp = mUnresponsiveAppByDisplay.get(displayId);
+        if (unresponsiveApp == null || !activity.hasProcess()
+                || unresponsiveApp.getUid() != activity.getUid()
+                || !unresponsiveApp.processName.equals(activity.processName)) {
+            return;
+        }
+        mUnresponsiveAppByDisplay.remove(displayId);
+        final int pid = activity.getPid();
+        // The activity manager must not be called while holding the lock of the window manager.
+        mService.mH.post(() -> mService.mAmInternal.inputDispatchingResumed(pid));
+    }
+
+    /**
      * Pre-dump stack trace if the locks of activity manager or window manager (they may be locked
      * in the path of reporting ANR) cannot be acquired in time. That provides the stack traces
      * before the real blocking symptom has gone.
