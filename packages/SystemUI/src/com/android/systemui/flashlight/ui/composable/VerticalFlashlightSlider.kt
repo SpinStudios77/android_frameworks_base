@@ -173,8 +173,8 @@ fun VerticalFlashlightSlider(
             onValueChange = {
                 if (isEnabled) {
                     hapticsViewModel.onValueChange(it)
-                    // Off has a button of its own, so the lowest place is the first level.
-                    value = it.roundToInt().coerceAtLeast(1)
+                    // Rounded, so that every level gets the same room; the lowest place is off.
+                    value = it.roundToInt()
                     atEnd = value != valueRange.first
                     onValueChange(value)
                 }
