@@ -107,6 +107,7 @@ import com.android.systemui.haptics.slider.SliderHapticFeedbackConfig
 import com.android.systemui.haptics.slider.compose.ui.SliderHapticsViewModel
 import com.android.systemui.lifecycle.rememberViewModel
 import com.android.systemui.res.R
+import kotlin.math.roundToInt
 import platform.test.motion.compose.values.MotionTestValueKey
 import platform.test.motion.compose.values.motionTestValues
 
@@ -172,7 +173,8 @@ fun VerticalFlashlightSlider(
             onValueChange = {
                 if (isEnabled) {
                     hapticsViewModel.onValueChange(it)
-                    value = it.toInt()
+                    // Off has a button of its own, so the lowest place is the first level.
+                    value = it.roundToInt().coerceAtLeast(1)
                     atEnd = value != valueRange.first
                     onValueChange(value)
                 }

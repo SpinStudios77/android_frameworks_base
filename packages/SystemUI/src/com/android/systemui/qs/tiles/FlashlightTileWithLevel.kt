@@ -148,6 +148,9 @@ constructor(
             expandedAccessibilityClassName = tileState.expandedAccessibilityClassName
             handlesSecondaryClick =
                 tileState.supportedActions.contains(QSTileState.UserAction.TOGGLE_CLICK)
+            // holding the tile opens the slider for the level
+            handlesLongClick =
+                tileState.supportedActions.contains(QSTileState.UserAction.LONG_CLICK)
         }
     }
 

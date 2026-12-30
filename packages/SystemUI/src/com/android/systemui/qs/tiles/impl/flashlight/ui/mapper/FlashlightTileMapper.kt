@@ -136,7 +136,7 @@ constructor(
 
             secondaryLabel = percentInstance.format(percentage)
             supportedActions =
-                setOf(QSTileState.UserAction.CLICK, QSTileState.UserAction.TOGGLE_CLICK)
+                setOf(QSTileState.UserAction.CLICK, QSTileState.UserAction.LONG_CLICK)
             expandedAccessibilityClass = Button::class
         } else {
             activationState = QSTileState.ActivationState.INACTIVE
@@ -147,7 +147,7 @@ constructor(
                     R.drawable.qs_flashlight_icon_off,
                 )
             supportedActions =
-                setOf(QSTileState.UserAction.CLICK, QSTileState.UserAction.TOGGLE_CLICK)
+                setOf(QSTileState.UserAction.CLICK, QSTileState.UserAction.LONG_CLICK)
             expandedAccessibilityClass = Button::class
         }
     }

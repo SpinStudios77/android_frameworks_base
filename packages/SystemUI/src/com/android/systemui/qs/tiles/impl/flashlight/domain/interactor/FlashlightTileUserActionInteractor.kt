@@ -46,12 +46,10 @@ constructor(
                     if (FlashlightStrength.isEnabled) {
                         if (
                             !ActivityManager.isUserAMonkey() &&
-                                input.data is FlashlightModel.Available.Level
+                                input.data is FlashlightModel.Available // both Level and Binary
                         ) {
-                            // Note: no Click response for Binary state. See ToggleClick.
-                            flashlightInteractor.get().setEnabled(true)
-                            // the ui code runs on the main thread
-                            flashlightDialogDelegate.get().showDialog(input.action.expandable)
+                            // The slider for the level comes when the tile is held.
+                            flashlightInteractor.get().setEnabled(!input.data.enabled)
                         }
                     } else { // preserve old behavior at the cost of some redundancy
                         if (
@@ -71,7 +69,17 @@ constructor(
                         flashlightInteractor.get().setEnabled(!data.enabled)
                     }
                 }
-                is QSTileUserAction.LongClick -> {}
+                is QSTileUserAction.LongClick -> {
+                    if (
+                        FlashlightStrength.isEnabled &&
+                            !ActivityManager.isUserAMonkey() &&
+                            input.data is FlashlightModel.Available.Level
+                    ) {
+                        flashlightInteractor.get().setEnabled(true)
+                        // the ui code runs on the main thread
+                        flashlightDialogDelegate.get().showDialog(input.action.expandable)
+                    }
+                }
             }
         }
 }
