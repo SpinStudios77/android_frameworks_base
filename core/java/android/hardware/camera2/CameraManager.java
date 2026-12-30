@@ -744,6 +744,39 @@ public final class CameraManager {
                 getLandscapeToPortraitOverride(overrideToPortrait));
     }
 
+    /**
+     * Apps that use a camera through the legacy layer although it has a HALv3 device as well:
+     * endings of package names separated by commas. For apps that need what only the HALv1 device
+     * of the same camera can do, such as 4K videos.
+     */
+    private static final String LEGACY_SHIM_PACKAGES_PROPERTY = "ro.camera.legacy_shim_packages";
+
+    /**
+     * Tells whether this app gets a camera through the legacy layer, which drives its HALv1 device.
+     *
+     * @param cameraService the camera service
+     * @param cameraId the camera
+     * @return true if the camera has no HALv3 device, or if the app is one of
+     *         {@link #LEGACY_SHIM_PACKAGES_PROPERTY}
+     * @throws RemoteException if the camera service is gone
+     */
+    private boolean usesLegacyShim(ICameraService cameraService, String cameraId)
+            throws RemoteException {
+        if (!SystemProperties.getBoolean("ro.camera.legacy_camera2_shim", false)) {
+            return false;
+        }
+        if (!cameraService.supportsCameraApi(cameraId, API_VERSION_2)) {
+            return true;
+        }
+        final String packageName = mContext.getPackageName();
+        for (String ending : SystemProperties.get(LEGACY_SHIM_PACKAGES_PROPERTY).split(",")) {
+            if (!ending.isEmpty() && packageName.endsWith(ending)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     @NonNull
     private CameraCharacteristics getCameraCharacteristics(@NonNull String cameraId,
             CameraCompatibilityInfo compatInfo) throws CameraAccessException {
@@ -758,8 +791,7 @@ public final class CameraManager {
                         "Camera service is currently unavailable");
             }
             try {
-                if (SystemProperties.getBoolean("ro.camera.legacy_camera2_shim", false)
-                        && !cameraService.supportsCameraApi(cameraId, API_VERSION_2)) {
+                if (usesLegacyShim(cameraService, cameraId)) {
                     int legacyCameraId = Integer.parseInt(cameraId);
                     String parameters = cameraService.getLegacyParameters(legacyCameraId);
                     CameraInfo cameraInfo = cameraService.getCameraInfo(legacyCameraId,
@@ -1114,8 +1146,7 @@ public final class CameraManager {
                         "Camera service is currently unavailable");
                 }
 
-                if (SystemProperties.getBoolean("ro.camera.legacy_camera2_shim", false)
-                        && !cameraService.supportsCameraApi(cameraId, API_VERSION_2)) {
+                if (usesLegacyShim(cameraService, cameraId)) {
                     if (sharedMode) {
                         throw new ServiceSpecificException(ICameraService.ERROR_ILLEGAL_ARGUMENT,
                                 "Shared mode is unsupported for legacy cameras");
