@@ -26,6 +26,7 @@
 #include <private/hwui/DrawGlInfo.h>
 
 #include "FunctorDrawable.h"
+#include "Properties.h"
 #include "RenderNode.h"
 #include "SkAndroidFrameworkUtils.h"
 #include "SkCanvas.h"
@@ -95,9 +96,16 @@ void GLFunctorDrawable::onDraw(SkCanvas* canvas) {
     SkRegion clipRegion;
     canvas->temporary_internal_getRgnClip(&clipRegion);
 
+    // Drivers of the Adreno 3xx lose the stencil buffer of the window in the middle of a frame if only
+    // a part of the window is drawn (EGL_KHR_partial_update) and WebView draws into a framebuffer of
+    // its own in between. The clip would cut everything away then. So WebView draws into a layer
+    // with a simple clip, and Skia applies the shape when it draws the layer.
+    const bool clippedLayer = fboID == 0 && clipRegion.isComplex() &&
+                              Properties::enablePartialUpdates && Properties::useBufferAge;
+
     sk_sp<SkSurface> tmpSurface;
     // we are in a state where there is an unclipped saveLayer
-    if (fboID != 0 && !surfaceBounds.contains(clipBounds)) {
+    if (clippedLayer || (fboID != 0 && !surfaceBounds.contains(clipBounds))) {
         // create an offscreen layer and clear it
         SkImageInfo surfaceInfo =
                 canvas->imageInfo().makeWH(clipBounds.width(), clipBounds.height());
@@ -119,9 +127,15 @@ void GLFunctorDrawable::onDraw(SkCanvas* canvas) {
 
         // update the matrix and clip that we pass to the WebView to match the coordinates of
         // the offscreen layer
-        mat4.preTranslate(-clipBounds.fLeft, -clipBounds.fTop);
-        clipBounds.offsetTo(0, 0);
-        clipRegion.translate(-surfaceBounds.fLeft, -surfaceBounds.fTop);
+        if (clippedLayer) {
+            mat4.postTranslate(-clipBounds.fLeft, -clipBounds.fTop);
+            clipBounds.offsetTo(0, 0);
+            clipRegion.setRect(clipBounds);
+        } else {
+            mat4.preTranslate(-clipBounds.fLeft, -clipBounds.fTop);
+            clipBounds.offsetTo(0, 0);
+            clipRegion.translate(-surfaceBounds.fLeft, -surfaceBounds.fTop);
+        }
 
     } else if (fboID != 0) {
         // we are drawing into a (clipped) offscreen layer so we must update the clip and matrix
