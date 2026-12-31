@@ -341,12 +341,10 @@ public class DozeTriggers implements DozeMachine.Part {
                     mDozeLog.traceSensorEventDropped(pulseReason, "prox reporting near");
                     return;
                 }
-                if (isTap && mTapShowsPulse) {
-                    // The always-on display is there already
-                    if (!mDozeParameters.getAlwaysOn()) {
-                        requestPulse(pulseReason, true /* alreadyPerformedProxCheck */,
-                                null /* onPulseSuppressedListener */);
-                    }
+                if (isTap && mTapShowsPulse && !mDozeParameters.getAlwaysOn()) {
+                    // With the always-on display it is there already, and a tap wakes the device.
+                    requestPulse(pulseReason, true /* alreadyPerformedProxCheck */,
+                            null /* onPulseSuppressedListener */);
                 } else if (isDoubleTap || isTap) {
                     mDozeHost.onSlpiTap(screenX, screenY);
                     gentleWakeUp(pulseReason);
