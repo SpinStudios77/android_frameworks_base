@@ -11,6 +11,12 @@
     <dimen name="keyguard_face_icon_width">42dp</dimen>
     <dimen name="keyguard_face_icon_padding">5dp</dimen>
 
+    <!-- Distance between the middle of the front camera and the end of the screen, for devices whose camera is right above
+         the icon. In pixels: the camera doesn't move if the user changes the display size. A plain number, so that it can
+         be tried out with "cmd overlay fabricate". 0: the icon is as far from the end of the screen as the date is from the
+         start. -->
+    <integer name="keyguard_face_icon_camera_distance_px">0</integer>
+
     <!-- Room between the date and the large clock without smartspace. The clock is in the middle of what is left above
          the lock icon, so it is 24dp higher than with the 104dp for smartspace. -->
     <dimen name="keyguard_large_clock_date_space">56dp</dimen>

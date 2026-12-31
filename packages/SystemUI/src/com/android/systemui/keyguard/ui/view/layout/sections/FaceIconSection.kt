@@ -79,23 +79,29 @@ constructor(
     }
 
     /**
-     * Puts the icon at the end of the screen, as far from the edge as the date is from the other one, and at the height of the small clock, which is also where the
-     * date is with the large clock. Clock and date don't depend on it.
+     * Puts the icon at the end of the screen, under the front camera if the device says where that is, otherwise as far from the edge as the date is from the other
+     * one, and at the height of the small clock, which is also where the date is with the large clock. Clock and date don't depend on it.
      *
      * @param constraintSet the layout of the lock screen
      */
     override fun applyConstraints(constraintSet: ConstraintSet) {
         val faceIconId = R.id.face_icon_view
-        val margin = resources.getDimensionPixelSize(clocksR.dimen.clock_padding_start) +
-            resources.getDimensionPixelSize(clocksR.dimen.status_view_margin_horizontal) -
-            resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_padding)
+        val width = resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_width)
+        val camera = resources.getInteger(R.integer.keyguard_face_icon_camera_distance_px)
+        val margin = if (camera > 0) {
+            camera - width / 2
+        } else {
+            resources.getDimensionPixelSize(clocksR.dimen.clock_padding_start) +
+                resources.getDimensionPixelSize(clocksR.dimen.status_view_margin_horizontal) -
+                resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_padding)
+        }
 
         constraintSet.apply {
             clear(faceIconId, ConstraintSet.START)
             connect(faceIconId, ConstraintSet.TOP, ClockViewIds.LOCKSCREEN_CLOCK_VIEW_SMALL, ConstraintSet.TOP)
             connect(faceIconId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, margin)
 
-            constrainWidth(faceIconId, resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_width))
+            constrainWidth(faceIconId, width)
             constrainHeight(faceIconId, resources.getDimensionPixelSize(R.dimen.keyguard_face_icon_height))
         }
     }
