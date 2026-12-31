@@ -48,6 +48,7 @@ import com.android.systemui.doze.DozeMachine.State;
 import com.android.systemui.doze.dagger.DozeScope;
 import com.android.systemui.keyguard.shared.model.FingerprintAuthenticationStatus;
 import com.android.systemui.log.SessionTracker;
+import com.android.systemui.res.R;
 import com.android.systemui.settings.UserTracker;
 import com.android.systemui.statusbar.phone.DozeParameters;
 import com.android.systemui.statusbar.policy.DevicePostureController;
@@ -94,6 +95,8 @@ public class DozeTriggers implements DozeMachine.Part {
     private final DozeHost mDozeHost;
     private final AmbientDisplayConfiguration mConfig;
     private final DozeParameters mDozeParameters;
+    /** Whether a tap shows the ambient display for a moment instead of waking the device. */
+    private final boolean mTapShowsPulse;
     private final AsyncSensorManager mSensorManager;
     private final WakeLock mWakeLock;
     private final boolean mAllowPulseTriggers;
@@ -212,6 +215,7 @@ public class DozeTriggers implements DozeMachine.Part {
             UserTracker userTracker,
             SelectedUserInteractor selectedUserInteractor) {
         mContext = context;
+        mTapShowsPulse = context.getResources().getBoolean(R.bool.doze_tap_shows_pulse);
         mDozeHost = dozeHost;
         mConfig = config;
         mDozeParameters = dozeParameters;
@@ -337,7 +341,13 @@ public class DozeTriggers implements DozeMachine.Part {
                     mDozeLog.traceSensorEventDropped(pulseReason, "prox reporting near");
                     return;
                 }
-                if (isDoubleTap || isTap) {
+                if (isTap && mTapShowsPulse) {
+                    // The always-on display is there already
+                    if (!mDozeParameters.getAlwaysOn()) {
+                        requestPulse(pulseReason, true /* alreadyPerformedProxCheck */,
+                                null /* onPulseSuppressedListener */);
+                    }
+                } else if (isDoubleTap || isTap) {
                     mDozeHost.onSlpiTap(screenX, screenY);
                     gentleWakeUp(pulseReason);
                 } else if (isPickup) {

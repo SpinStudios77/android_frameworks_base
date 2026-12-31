@@ -81,8 +81,7 @@ public class AmbientDisplayConfiguration {
                 !com.android.server.display.feature.flags.Flags.configurableDefaultDozeValues()
                         || mContext.getResources().getBoolean(R.bool.config_dozeEnabled);
         mTapGestureEnabledByDefault =
-                !com.android.server.display.feature.flags.Flags.configurableDefaultDozeValues()
-                        || mContext.getResources().getBoolean(R.bool.config_dozeTapGestureEnabled);
+                mContext.getResources().getBoolean(R.bool.config_dozeTapGestureEnabled);
         mDoubleTapGestureEnabledByDefault =
                 !com.android.server.display.feature.flags.Flags.configurableDefaultDozeValues()
                         || mContext.getResources().getBoolean(
@@ -133,6 +132,14 @@ public class AmbientDisplayConfiguration {
         return boolSetting(Settings.Secure.DOZE_TAP_SCREEN_GESTURE, user,
                 mTapGestureEnabledByDefault ? 1 : 0)
                 && tapSensorAvailable();
+    }
+
+    /**
+     * @return whether the tap gesture is on as long as the user hasn't chosen anything
+     * @hide
+     */
+    public boolean tapGestureEnabledByDefault() {
+        return mTapGestureEnabledByDefault;
     }
 
     /** @hide */
