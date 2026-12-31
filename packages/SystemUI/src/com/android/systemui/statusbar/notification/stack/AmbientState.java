@@ -22,6 +22,7 @@ import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.graphics.RectF;
+import android.util.ArraySet;
 import android.util.MathUtils;
 
 import androidx.annotation.VisibleForTesting;
@@ -46,6 +47,7 @@ import com.android.systemui.statusbar.notification.stack.StackScrollAlgorithm.Se
 import com.android.systemui.statusbar.phone.StatusBarKeyguardViewManager;
 
 import java.io.PrintWriter;
+import java.util.Set;
 
 import javax.inject.Inject;
 
@@ -118,10 +120,10 @@ public class AmbientState implements Dumpable {
     }
 
     /**
-     * The ExpandableNotificationRow that is pulsing, or the one that was pulsing
+     * The ExpandableNotificationRows that are pulsing, or the ones that were pulsing
      * when the device started to transition from AOD to LockScreen.
      */
-    private ExpandableNotificationRow mPulsingRow;
+    private final Set<ExpandableNotificationRow> mPulsingRows = new ArraySet<>();
 
     /** Fraction of lockscreen to shade animation (on lockscreen swipe down). */
     private float mFractionToShade;
@@ -714,17 +716,34 @@ public class AmbientState implements Dumpable {
         return mPulsing && isHeadsUp;
     }
 
-    public void setPulsingRow(ExpandableNotificationRow row) {
-        mPulsingRow = row;
+    /**
+     * Makes a row the only pulsing one.
+     *
+     * @param row The row, null if none is pulsing
+     */
+    public void setPulsingRow(@Nullable ExpandableNotificationRow row) {
+        mPulsingRows.clear();
+        if (row != null) {
+            mPulsingRows.add(row);
+        }
+    }
+
+    /**
+     * Adds a row to the pulsing ones, for notifications that arrive at the same time.
+     *
+     * @param row The row
+     */
+    public void addPulsingRow(@NonNull ExpandableNotificationRow row) {
+        mPulsingRows.add(row);
     }
 
     /**
      * @param row The row to check
-     * @return true if row is the pulsing row when the device started to transition from AOD to lock
-     * screen
+     * @return true if row is a pulsing row when the device started to transition from AOD to lock
+     * screen; for null: true if there is none
      */
-    public boolean isPulsingRow(ExpandableView row) {
-        return mPulsingRow == row;
+    public boolean isPulsingRow(@Nullable ExpandableView row) {
+        return row == null ? mPulsingRows.isEmpty() : mPulsingRows.contains(row);
     }
 
     public boolean isPanelTracking() {

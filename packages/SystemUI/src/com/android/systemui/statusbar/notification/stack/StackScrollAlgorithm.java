@@ -85,6 +85,8 @@ public class StackScrollAlgorithm {
     private float mSmallCornerRadius;
     private float mLargeCornerRadius;
     private int mHeadsUpCyclingPadding;
+    /** Room for the line at the bottom of the ambient display. */
+    private int mPulsingMarginBottom;
 
     public StackScrollAlgorithm(
             Context context,
@@ -124,6 +126,8 @@ public class StackScrollAlgorithm {
                 R.dimen.bundle_expanded_divider_height);
         mNotificationScrimPadding = res.getDimensionPixelSize(R.dimen.notification_side_paddings);
         mMarginBottom = res.getDimensionPixelSize(R.dimen.notification_panel_margin_bottom);
+        mPulsingMarginBottom =
+                2 * res.getDimensionPixelSize(R.dimen.keyguard_indication_margin_bottom);
         mQuickQsOffsetHeight = SystemBarUtils.getQuickQsOffsetHeight(context);
         mSmallCornerRadius = res.getDimension(R.dimen.notification_corner_radius_small);
         mLargeCornerRadius = res.getDimension(R.dimen.notification_corner_radius);
@@ -892,10 +896,23 @@ public class StackScrollAlgorithm {
                 && !(child instanceof FooterView);
     }
 
+    /**
+     * Shows the notifications that have just arrived on the ambient display. All of them are at the
+     * start of the shelf until here, so if several arrive at the same time, this puts them below
+     * each other. Those without room above the bottom line stay hidden.
+     *
+     * @param algorithmState the views of the list
+     * @param ambientState   the state of the list
+     */
     @VisibleForTesting
     void updatePulsingStates(StackScrollAlgorithmState algorithmState,
             AmbientState ambientState) {
         int childCount = algorithmState.visibleChildren.size();
+        final boolean recordRows =
+                ambientState.getDozeAmount() == 0.0f || ambientState.getDozeAmount() == 1.0f;
+        if (recordRows) {
+            ambientState.setPulsingRow(null);
+        }
         ExpandableNotificationRow pulsingRow = null;
         for (int i = 0; i < childCount; i++) {
             View child = algorithmState.visibleChildren.get(i);
@@ -906,8 +923,21 @@ public class StackScrollAlgorithm {
                 continue;
             }
             ExpandableViewState viewState = row.getViewState();
+            if (pulsingRow != null && ambientState.getDozeAmount() > 0.0f) {
+                final float top = Math.max(viewState.getYTranslation(),
+                        pulsingRow.getViewState().getYTranslation()
+                                + getMaxAllowedChildHeight(pulsingRow) + mPaddingBetweenElements);
+                if (top + getMaxAllowedChildHeight(row)
+                        > ambientState.getMaxHeadsUpTranslation() - mPulsingMarginBottom) {
+                    continue;
+                }
+                viewState.setYTranslation(top);
+            }
             viewState.hidden = false;
             pulsingRow = row;
+            if (recordRows) {
+                ambientState.addPulsingRow(row);
+            }
         }
 
         // Set AmbientState#pulsingRow to the current pulsing row when on AOD.
@@ -917,10 +947,7 @@ public class StackScrollAlgorithm {
         // dozeAmount=[1f, 0f). We also need to reset the pulsingRow once it is no longer used
         // because it will interfere with future unfurling animations - for example, during the
         // LS=>AOD animation, the pulsingRow may stay at full height when it should squish with the
-        // rest of the stack.
-        if (ambientState.getDozeAmount() == 0.0f || ambientState.getDozeAmount() == 1.0f) {
-            ambientState.setPulsingRow(pulsingRow);
-        }
+        // rest of the stack. This is what recordRows is for.
     }
 
     private void updateHeadsUpStates(StackScrollAlgorithmState algorithmState,
