@@ -10,4 +10,8 @@
     <dimen name="keyguard_face_icon_height">42dp</dimen>
     <dimen name="keyguard_face_icon_width">42dp</dimen>
     <dimen name="keyguard_face_icon_padding">5dp</dimen>
+
+    <!-- Room between the date and the large clock without smartspace. The clock is in the middle of what is left above
+         the lock icon, so it is 24dp higher than with the 104dp for smartspace. -->
+    <dimen name="keyguard_large_clock_date_space">56dp</dimen>
 </resources>

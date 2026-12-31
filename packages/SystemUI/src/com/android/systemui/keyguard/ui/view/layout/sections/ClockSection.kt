@@ -220,20 +220,24 @@ constructor(
                     TOP,
                 )
             }
+            // Without smartspace there is only the date above the clock.
+            val roomForDate =
+                context.resources.getDimensionPixelSize(
+                    if (smartspaceViewModel.isSmartspaceEnabled) {
+                        clocksR.dimen.enhanced_smartspace_height
+                    } else {
+                        R.dimen.keyguard_large_clock_date_space
+                    }
+                )
             val largeClockTopMargin =
                 if (com.android.systemui.shared.Flags.clockReactiveSmartspaceLayout()) {
-                    keyguardClockViewModel.getLargeClockTopMargin() +
-                        context.resources.getDimensionPixelSize(
-                            clocksR.dimen.enhanced_smartspace_height
-                        )
+                    keyguardClockViewModel.getLargeClockTopMargin() + roomForDate
                 } else {
                     keyguardClockViewModel.getLargeClockTopMargin() +
                         context.resources.getDimensionPixelSize(
                             clocksR.dimen.date_weather_view_height
                         ) +
-                        context.resources.getDimensionPixelSize(
-                            clocksR.dimen.enhanced_smartspace_height
-                        )
+                        roomForDate
                 }
             connect(
                 ClockViewIds.LOCKSCREEN_CLOCK_VIEW_LARGE,
